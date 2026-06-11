@@ -1,0 +1,297 @@
+:root {
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #18212f;
+  background: #f4f6f8;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+.app-shell {
+  min-height: 100vh;
+  padding: 24px;
+}
+
+.workspace {
+  display: grid;
+  gap: 20px;
+  max-width: 1320px;
+  margin: 0 auto;
+}
+
+.top-bar {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 18px;
+  padding-block: 6px;
+}
+
+.eyebrow {
+  margin: 0 0 4px;
+  color: #516173;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+h1,
+h2,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  margin-bottom: 0;
+  font-size: clamp(2rem, 4vw, 3.2rem);
+  line-height: 1;
+}
+
+h2 {
+  margin-bottom: 12px;
+  font-size: 1.45rem;
+}
+
+.summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+}
+
+.summary-strip span {
+  border: 1px solid #cfd7df;
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: #ffffff;
+  color: #364556;
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.content-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  gap: 20px;
+  align-items: stretch;
+}
+
+.graph-panel,
+.details-panel {
+  border: 1px solid #d9e0e7;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 18px 45px rgb(36 48 63 / 8%);
+}
+
+.graph-panel {
+  min-height: 620px;
+  overflow: auto;
+}
+
+.graph {
+  display: block;
+  width: 100%;
+  min-width: 860px;
+  height: 100%;
+  min-height: 620px;
+  background:
+    linear-gradient(#edf1f5 1px, transparent 1px),
+    linear-gradient(90deg, #edf1f5 1px, transparent 1px);
+  background-color: #fbfcfd;
+  background-size: 40px 40px;
+}
+
+.edge line {
+  stroke: #8d99a8;
+  stroke-width: 2.5;
+}
+
+.edge path,
+marker path {
+  fill: #8d99a8;
+}
+
+.edge text {
+  fill: #59687a;
+  font-size: 13px;
+  font-weight: 650;
+  paint-order: stroke;
+  stroke: #fbfcfd;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 5px;
+}
+
+.node {
+  cursor: pointer;
+  outline: none;
+}
+
+.node rect {
+  fill: #ffffff;
+  stroke: #b9c3ce;
+  stroke-width: 2;
+  filter: drop-shadow(0 8px 14px rgb(24 33 47 / 12%));
+  transition:
+    stroke 140ms ease,
+    filter 140ms ease,
+    transform 140ms ease;
+}
+
+.node:hover rect,
+.node:focus-visible rect {
+  stroke: #315c8a;
+  filter: drop-shadow(0 12px 20px rgb(24 33 47 / 18%));
+}
+
+.node.selected rect {
+  stroke: #245ea8;
+  stroke-width: 3;
+}
+
+.node circle {
+  fill: #5a6b7d;
+}
+
+.node.gateway circle {
+  fill: #245ea8;
+}
+
+.node.service circle {
+  fill: #2f7d55;
+}
+
+.node.worker circle {
+  fill: #8a5d25;
+}
+
+.node.queue circle {
+  fill: #6c57a8;
+}
+
+.node.database circle {
+  fill: #a13f4f;
+}
+
+.node-title {
+  fill: #172033;
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.node-meta {
+  fill: #536273;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.details-panel {
+  padding: 22px;
+}
+
+.details-panel p {
+  color: #4f5f70;
+  line-height: 1.55;
+}
+
+.status-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: #435163;
+  font-size: 0.9rem;
+  font-weight: 750;
+}
+
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.status-dot.healthy {
+  background: #2f7d55;
+}
+
+.status-dot.degraded {
+  background: #b63f52;
+}
+
+.status-dot.busy {
+  background: #a86c1f;
+}
+
+.metrics {
+  display: grid;
+  gap: 10px;
+  margin: 22px 0 0;
+}
+
+.metrics div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 14px;
+  align-items: center;
+  border-top: 1px solid #e3e8ee;
+  padding-top: 10px;
+}
+
+.metrics dt {
+  color: #667487;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.metrics dd {
+  margin: 0;
+  color: #18212f;
+  font-weight: 800;
+}
+
+@media (max-width: 920px) {
+  .app-shell {
+    padding: 16px;
+  }
+
+  .top-bar {
+    align-items: start;
+    flex-direction: column;
+  }
+
+  .summary-strip {
+    justify-content: start;
+  }
+
+  .content-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .graph-panel {
+    min-height: 520px;
+  }
+
+  .graph {
+    min-height: 520px;
+  }
+}

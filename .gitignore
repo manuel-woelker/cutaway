@@ -1,4 +1,9 @@
 /target
+/ui/node_modules
+/ui/dist
+/ui/*.tsbuildinfo
+/ui/vite.config.d.ts
+/ui/vite.config.js
 /.idea
 /.nao/*
 !/.nao/.gitignore
