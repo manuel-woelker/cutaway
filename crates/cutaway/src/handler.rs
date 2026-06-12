@@ -11,6 +11,8 @@ use crate::get_component_inventory_request::GetComponentInventoryRequest;
 use crate::http_request::HttpRequest;
 use crate::http_result::HttpResult;
 
+const INDEX_HTML: &str = include_str!("../resources/index.html");
+
 /// Handles Cutaway HTTP requests.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Handler;
@@ -23,6 +25,17 @@ impl Handler {
 
     /// Handles a request and returns a JSON response body.
     pub fn handle(&self, request: HttpRequest<'_>) -> HttpResult {
+        if request.method.eq_ignore_ascii_case("GET") {
+            return HttpResult::html(INDEX_HTML);
+        }
+
+        if !request.method.eq_ignore_ascii_case("POST") {
+            return self.serialize_error(ApiError::invalid_request(format!(
+                "unsupported method: {}",
+                request.method
+            )));
+        }
+
         let api_request = match serde_json::from_str::<ApiRequest>(request.body) {
             Ok(api_request) => api_request,
             Err(error) => {
@@ -53,7 +66,7 @@ impl Handler {
         T: serde::Serialize,
     {
         match serde_json::to_string(&response) {
-            Ok(body) => HttpResult { body },
+            Ok(body) => HttpResult::json(body),
             Err(error) => fallback_internal_error_body(error),
         }
     }
@@ -64,12 +77,12 @@ fn fallback_internal_error_body(error: serde_json::Error) -> HttpResult {
         "failed to serialize response: {error}"
     )));
 
-    HttpResult {
-        body: serde_json::to_string(&error_response).unwrap_or_else(|_| {
+    HttpResult::json(
+        serde_json::to_string(&error_response).unwrap_or_else(|_| {
             "{\"error\":{\"code\":\"internal_error\",\"message\":\"failed to serialize response\"},\"data\":null}"
                 .to_string()
         }),
-    }
+    )
 }
 
 fn sample_component_inventory(request: GetComponentInventoryRequest) -> ComponentInventory {
@@ -166,6 +179,7 @@ mod tests {
         let handler = Handler::new();
 
         let result = handler.handle(HttpRequest {
+            method: "POST",
             body: r#"{"type":"getComponentInventory","environment":"staging"}"#,
         });
 
@@ -189,6 +203,7 @@ mod tests {
         let handler = Handler::new();
 
         let result = handler.handle(HttpRequest {
+            method: "POST",
             body: r#"{"type":"getComponentInventory","includeMetrics":false}"#,
         });
 
@@ -204,6 +219,7 @@ mod tests {
         let handler = Handler::new();
 
         let result = handler.handle(HttpRequest {
+            method: "POST",
             body: r#"{"type":"getComponentInventory","includeConfiguration":true}"#,
         });
 
@@ -222,11 +238,34 @@ mod tests {
     fn returns_error_response_for_invalid_json() {
         let handler = Handler::new();
 
-        let result = handler.handle(HttpRequest { body: "not json" });
+        let result = handler.handle(HttpRequest {
+            method: "POST",
+            body: "not json",
+        });
 
         let body: serde_json::Value = serde_json::from_str(&result.body).unwrap();
 
         assert_eq!(body["data"], serde_json::Value::Null);
         assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    #[test]
+    fn returns_embedded_ui_for_get_requests() {
+        let handler = Handler::new();
+
+        let result = handler.handle(HttpRequest {
+            method: "GET",
+            body: "",
+        });
+
+        assert!(result.body.contains("<!doctype html>"));
+        assert!(result.body.contains("<div id=\"root\"></div>"));
+        assert_eq!(
+            result.headers,
+            vec![(
+                "content-type".to_string(),
+                "text/html; charset=utf-8".to_string()
+            )]
+        );
     }
 }

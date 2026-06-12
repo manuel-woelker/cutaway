@@ -9,8 +9,10 @@ fn main() {
     let handler = Handler::new();
     let listener = TcpListener::bind(ADDRESS).expect("failed to bind HTTP server");
 
-    println!("Serving Cutaway dummy inventory at http://{ADDRESS}/cutaway");
-    println!("Try:");
+    println!("Serving Cutaway at http://{ADDRESS}/cutaway");
+    println!("Try the UI:");
+    println!("curl -s http://{ADDRESS}/cutaway");
+    println!("Try the inventory API:");
     println!(
         "curl -s http://{ADDRESS}/cutaway -H 'content-type: application/json' -d '{{\"type\":\"getComponentInventory\",\"environment\":\"local\",\"includeMetrics\":true,\"includeConfiguration\":true}}'"
     );
@@ -32,17 +34,19 @@ fn handle_connection(stream: TcpStream, handler: Handler) {
         }
     };
 
-    let response_body = if request.method == "POST" && request.path == "/cutaway" {
+    let response = if request.path == "/cutaway" {
         handler.handle(HttpRequest {
+            method: &request.method,
             body: &request.body,
         })
     } else {
         handler.handle(HttpRequest {
+            method: "POST",
             body: r#"{"type":"unsupported"}"#,
         })
     };
 
-    if let Err(error) = write_http_response(request.stream, &response_body.body) {
+    if let Err(error) = write_http_response(request.stream, response.headers, &response.body) {
         eprintln!("failed to write response: {error}");
     }
 }
@@ -91,11 +95,20 @@ fn read_http_request(stream: TcpStream) -> std::io::Result<RawHttpRequest> {
     })
 }
 
-fn write_http_response(mut stream: TcpStream, body: &str) -> std::io::Result<()> {
+fn write_http_response(
+    mut stream: TcpStream,
+    headers: Vec<(String, String)>,
+    body: &str,
+) -> std::io::Result<()> {
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    )
+        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n",
+        body.len()
+    )?;
+
+    for (name, value) in headers {
+        write!(stream, "{name}: {value}\r\n")?;
+    }
+
+    write!(stream, "\r\n{body}")
 }
