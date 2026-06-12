@@ -49,6 +49,13 @@ recipe "default" {
     """
   }
 
+  task "ui" description="Start the UI development server" {
+    run shell="""
+      cd ui
+      pnpm run dev
+    """
+  }
+
   task "check" description="Run all repository verification tasks" {
     depends-on "fmt"
     depends-on "clippy"
