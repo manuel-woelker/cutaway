@@ -1,136 +1,128 @@
-import { For, createMemo, createSignal } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal } from "solid-js";
 
-type ComponentKind = "service" | "database" | "queue" | "worker" | "gateway";
+type ComponentStatus = "healthy" | "degraded" | "busy" | "unknown";
 
-type ComponentNode = {
+type ComponentMetrics = {
+  latencyMs: number;
+  requestsPerMinute: number;
+  errorRate: number;
+};
+
+type InventoryComponent = {
   id: string;
   name: string;
-  kind: ComponentKind;
-  status: "healthy" | "degraded" | "busy";
-  x: number;
-  y: number;
-  description: string;
-  metrics: {
-    latencyMs: number;
-    requestsPerMinute: number;
-    errorRate: number;
-  };
+  status: ComponentStatus;
+  description?: string;
+  tags?: string[];
+  metrics?: ComponentMetrics;
+  configuration?: Record<string, string>;
 };
 
-type ComponentEdge = {
+type InventoryDependency = {
   from: string;
   to: string;
-  label: string;
+  label?: string;
 };
 
-const components: ComponentNode[] = [
-  {
-    id: "edge",
-    name: "API Gateway",
-    kind: "gateway",
-    status: "healthy",
-    x: 80,
-    y: 220,
-    description: "Terminates external traffic and routes requests into the system.",
-    metrics: { latencyMs: 18, requestsPerMinute: 1850, errorRate: 0.03 },
-  },
-  {
-    id: "auth",
-    name: "Identity Service",
-    kind: "service",
-    status: "healthy",
-    x: 330,
-    y: 110,
-    description: "Validates sessions, tokens, and service-to-service credentials.",
-    metrics: { latencyMs: 24, requestsPerMinute: 920, errorRate: 0.08 },
-  },
-  {
-    id: "catalog",
-    name: "Component Catalog",
-    kind: "service",
-    status: "busy",
-    x: 330,
-    y: 330,
-    description: "Stores discovered components and their dependency relationships.",
-    metrics: { latencyMs: 41, requestsPerMinute: 1320, errorRate: 0.14 },
-  },
-  {
-    id: "worker",
-    name: "Inspector Worker",
-    kind: "worker",
-    status: "busy",
-    x: 600,
-    y: 220,
-    description: "Collects runtime snapshots from configured systems.",
-    metrics: { latencyMs: 72, requestsPerMinute: 430, errorRate: 0.22 },
-  },
-  {
-    id: "events",
-    name: "Event Stream",
-    kind: "queue",
-    status: "healthy",
-    x: 600,
-    y: 420,
-    description: "Buffers topology changes and metric updates for downstream views.",
-    metrics: { latencyMs: 9, requestsPerMinute: 2100, errorRate: 0.01 },
-  },
-  {
-    id: "store",
-    name: "Runtime Store",
-    kind: "database",
-    status: "degraded",
-    x: 860,
-    y: 250,
-    description: "Persists component state, metric samples, and inspection history.",
-    metrics: { latencyMs: 116, requestsPerMinute: 760, errorRate: 1.4 },
-  },
-];
+type ComponentInventory = {
+  inventoryId: string;
+  generatedAt: string;
+  environment: string;
+  components: InventoryComponent[];
+  dependencies: InventoryDependency[];
+};
 
-const dependencies: ComponentEdge[] = [
-  { from: "edge", to: "auth", label: "authenticates" },
-  { from: "edge", to: "catalog", label: "queries" },
-  { from: "catalog", to: "worker", label: "dispatches" },
-  { from: "worker", to: "events", label: "publishes" },
-  { from: "worker", to: "store", label: "writes snapshots" },
-  { from: "events", to: "store", label: "persists" },
-  { from: "auth", to: "store", label: "reads policy" },
-];
+type ApiError = {
+  code: string;
+  message: string;
+};
+
+type ApiResponse<T> = {
+  error: ApiError | null;
+  data: T | null;
+};
+
+type GraphNode = InventoryComponent & {
+  x: number;
+  y: number;
+};
+
+type GraphEdge = InventoryDependency & {
+  source: GraphNode;
+  target: GraphNode;
+};
 
 const statusLabels = {
   healthy: "Healthy",
   degraded: "Degraded",
   busy: "Busy",
-} satisfies Record<ComponentNode["status"], string>;
+  unknown: "Unknown",
+} satisfies Record<ComponentStatus, string>;
 
-const kindLabels = {
-  service: "Service",
-  database: "Database",
-  queue: "Queue",
-  worker: "Worker",
-  gateway: "Gateway",
-} satisfies Record<ComponentKind, string>;
+const graphWidth = 1040;
+const graphHeight = 560;
+const nodeWidth = 190;
+const nodeHeight = 76;
+
+async function fetchComponentInventory(): Promise<ComponentInventory> {
+  const response = await fetch("/cutaway", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      type: "getComponentInventory",
+      environment: "local",
+      includeMetrics: true,
+      includeConfiguration: true,
+    }),
+  });
+
+  const payload = (await response.json()) as ApiResponse<ComponentInventory>;
+
+  if (payload.error) {
+    throw new Error(payload.error.message);
+  }
+
+  if (!payload.data) {
+    throw new Error("Inventory response did not include data");
+  }
+
+  return payload.data;
+}
 
 function App() {
-  const [selectedId, setSelectedId] = createSignal("catalog");
+  const [inventory] = createResource(fetchComponentInventory);
+  const [selectedId, setSelectedId] = createSignal<string>();
 
-  const selectedComponent = createMemo(
-    () => components.find((component) => component.id === selectedId()) ?? components[0],
-  );
+  const graphNodes = createMemo(() => layoutComponents(inventory()?.components ?? []));
+  const graphEdges = createMemo(() => {
+    const nodeById = new Map(graphNodes().map((component) => [component.id, component]));
 
-  const nodeById = createMemo(() => new Map(components.map((component) => [component.id, component])));
-
-  const visibleEdges = createMemo(() =>
-    dependencies
+    return (inventory()?.dependencies ?? [])
       .map((dependency) => ({
         ...dependency,
-        source: nodeById().get(dependency.from),
-        target: nodeById().get(dependency.to),
+        source: nodeById.get(dependency.from),
+        target: nodeById.get(dependency.to),
       }))
       .filter(
-        (dependency): dependency is ComponentEdge & { source: ComponentNode; target: ComponentNode } =>
-          Boolean(dependency.source && dependency.target),
-      ),
-  );
+        (dependency): dependency is GraphEdge => Boolean(dependency.source && dependency.target),
+      );
+  });
+
+  createEffect(() => {
+    const nodes = graphNodes();
+    const currentSelection = selectedId();
+
+    if (nodes.length > 0 && !nodes.some((node) => node.id === currentSelection)) {
+      setSelectedId(nodes[0].id);
+    }
+  });
+
+  const selectedComponent = createMemo(() => {
+    const nodes = graphNodes();
+    return nodes.find((component) => component.id === selectedId()) ?? nodes[0];
+  });
 
   return (
     <main class="app-shell">
@@ -141,118 +133,168 @@ function App() {
             <h1>Component Graph</h1>
           </div>
           <div class="summary-strip" aria-label="System summary">
-            <span>{components.length} components</span>
-            <span>{dependencies.length} dependencies</span>
-            <span>Client-side sample</span>
+            <span>{inventory()?.components.length ?? 0} components</span>
+            <span>{inventory()?.dependencies.length ?? 0} dependencies</span>
+            <span>{inventory()?.environment ?? "Loading"}</span>
           </div>
         </header>
 
-        <div class="content-grid">
-          <section class="graph-panel" aria-label="System component graph">
-            <svg class="graph" viewBox="0 0 1040 560" role="img" aria-labelledby="graph-title">
-              <title id="graph-title">Example graph of runtime components and dependencies</title>
-              <defs>
-                <marker
-                  id="arrow"
-                  markerHeight="10"
-                  markerWidth="10"
-                  orient="auto"
-                  refX="9"
-                  refY="5"
-                  viewBox="0 0 10 10"
-                >
-                  <path d="M 0 0 L 10 5 L 0 10 z" />
-                </marker>
-              </defs>
-
-              <For each={visibleEdges()}>
-                {(edge) => (
-                  <g class="edge">
-                    <line
-                      x1={edge.source.x + 82}
-                      y1={edge.source.y + 34}
-                      x2={edge.target.x + 10}
-                      y2={edge.target.y + 34}
-                      marker-end="url(#arrow)"
-                    />
-                    <text
-                      x={(edge.source.x + edge.target.x) / 2 + 44}
-                      y={(edge.source.y + edge.target.y) / 2 + 20}
+        <Switch>
+          <Match when={inventory.loading}>
+            <section class="state-panel" aria-live="polite">
+              <h2>Loading inventory</h2>
+              <p>Waiting for the Cutaway service response.</p>
+            </section>
+          </Match>
+          <Match when={inventory.error}>
+            {(error) => (
+              <section class="state-panel error" role="alert">
+                <h2>Inventory unavailable</h2>
+                <p>{String(error().message ?? error())}</p>
+              </section>
+            )}
+          </Match>
+          <Match when={inventory()}>
+            <div class="content-grid">
+              <section class="graph-panel" aria-label="System component graph">
+                <svg class="graph" viewBox={`0 0 ${graphWidth} ${graphHeight}`} role="img" aria-labelledby="graph-title">
+                  <title id="graph-title">Runtime components and dependencies</title>
+                  <defs>
+                    <marker
+                      id="arrow"
+                      markerHeight="10"
+                      markerWidth="10"
+                      orient="auto"
+                      refX="9"
+                      refY="5"
+                      viewBox="0 0 10 10"
                     >
-                      {edge.label}
-                    </text>
-                  </g>
-                )}
-              </For>
+                      <path d="M 0 0 L 10 5 L 0 10 z" />
+                    </marker>
+                  </defs>
 
-              <For each={components}>
+                  <For each={graphEdges()}>
+                    {(edge) => (
+                      <g class="edge">
+                        <line
+                          x1={edge.source.x + nodeWidth - 8}
+                          y1={edge.source.y + nodeHeight / 2}
+                          x2={edge.target.x + 8}
+                          y2={edge.target.y + nodeHeight / 2}
+                          marker-end="url(#arrow)"
+                        />
+                        <text
+                          x={(edge.source.x + edge.target.x) / 2 + nodeWidth / 2}
+                          y={(edge.source.y + edge.target.y) / 2 + 24}
+                        >
+                          {edge.label ?? "depends on"}
+                        </text>
+                      </g>
+                    )}
+                  </For>
+
+                  <For each={graphNodes()}>
+                    {(component) => (
+                      <g
+                        classList={{
+                          node: true,
+                          selected: selectedId() === component.id,
+                          [component.status]: true,
+                        }}
+                        role="button"
+                        tabindex="0"
+                        aria-label={`${component.name}, ${statusLabels[component.status]}`}
+                        transform={`translate(${component.x} ${component.y})`}
+                        onClick={() => setSelectedId(component.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setSelectedId(component.id);
+                          }
+                        }}
+                      >
+                        <rect width={nodeWidth} height={nodeHeight} rx="8" />
+                        <circle cx="22" cy="25" r="7" />
+                        <text class="node-title" x="42" y="29">
+                          {component.name}
+                        </text>
+                        <text class="node-meta" x="18" y="55">
+                          {statusLabels[component.status]}
+                        </text>
+                      </g>
+                    )}
+                  </For>
+                </svg>
+              </section>
+
+              <Show when={selectedComponent()}>
                 {(component) => (
-                  <g
-                    classList={{
-                      node: true,
-                      selected: selectedId() === component.id,
-                      [component.kind]: true,
-                      [component.status]: true,
-                    }}
-                    role="button"
-                    tabindex="0"
-                    aria-label={`${component.name}, ${kindLabels[component.kind]}, ${
-                      statusLabels[component.status]
-                    }`}
-                    transform={`translate(${component.x} ${component.y})`}
-                    onClick={() => setSelectedId(component.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        setSelectedId(component.id);
-                      }
-                    }}
-                  >
-                    <rect width="170" height="76" rx="8" />
-                    <circle cx="22" cy="25" r="7" />
-                    <text class="node-title" x="42" y="29">
-                      {component.name}
-                    </text>
-                    <text class="node-meta" x="18" y="55">
-                      {kindLabels[component.kind]} · {statusLabels[component.status]}
-                    </text>
-                  </g>
+                  <aside class="details-panel" aria-label="Selected component details">
+                    <div class="status-row">
+                      <span class={`status-dot ${component().status}`} />
+                      <span>{statusLabels[component().status]}</span>
+                    </div>
+                    <h2>{component().name}</h2>
+                    <p>{component().description ?? "No description available."}</p>
+
+                    <dl class="metrics">
+                      <Show when={component().metrics}>
+                        {(metrics) => (
+                          <>
+                            <div>
+                              <dt>Latency</dt>
+                              <dd>{metrics().latencyMs} ms</dd>
+                            </div>
+                            <div>
+                              <dt>Traffic</dt>
+                              <dd>{metrics().requestsPerMinute.toLocaleString()} rpm</dd>
+                            </div>
+                            <div>
+                              <dt>Error rate</dt>
+                              <dd>{metrics().errorRate}%</dd>
+                            </div>
+                          </>
+                        )}
+                      </Show>
+                      <div>
+                        <dt>Updated</dt>
+                        <dd>{inventory()?.generatedAt ?? "Unknown"}</dd>
+                      </div>
+                    </dl>
+                  </aside>
                 )}
-              </For>
-            </svg>
-          </section>
-
-          <aside class="details-panel" aria-label="Selected component details">
-            <div class="status-row">
-              <span class={`status-dot ${selectedComponent().status}`} />
-              <span>{statusLabels[selectedComponent().status]}</span>
+              </Show>
             </div>
-            <h2>{selectedComponent().name}</h2>
-            <p>{selectedComponent().description}</p>
-
-            <dl class="metrics">
-              <div>
-                <dt>Kind</dt>
-                <dd>{kindLabels[selectedComponent().kind]}</dd>
-              </div>
-              <div>
-                <dt>Latency</dt>
-                <dd>{selectedComponent().metrics.latencyMs} ms</dd>
-              </div>
-              <div>
-                <dt>Traffic</dt>
-                <dd>{selectedComponent().metrics.requestsPerMinute.toLocaleString()} rpm</dd>
-              </div>
-              <div>
-                <dt>Error rate</dt>
-                <dd>{selectedComponent().metrics.errorRate}%</dd>
-              </div>
-            </dl>
-          </aside>
-        </div>
+          </Match>
+        </Switch>
       </section>
     </main>
   );
+}
+
+function layoutComponents(components: InventoryComponent[]): GraphNode[] {
+  if (components.length === 0) {
+    return [];
+  }
+
+  if (components.length === 1) {
+    return [{ ...components[0], x: graphWidth / 2 - nodeWidth / 2, y: graphHeight / 2 - nodeHeight / 2 }];
+  }
+
+  const centerX = graphWidth / 2 - nodeWidth / 2;
+  const centerY = graphHeight / 2 - nodeHeight / 2;
+  const radiusX = 340;
+  const radiusY = 175;
+
+  return components.map((component, index) => {
+    const angle = (index / components.length) * Math.PI * 2 - Math.PI / 2;
+
+    return {
+      ...component,
+      x: Math.round(centerX + Math.cos(angle) * radiusX),
+      y: Math.round(centerY + Math.sin(angle) * radiusY),
+    };
+  });
 }
 
 export default App;
