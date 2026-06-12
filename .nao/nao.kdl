@@ -56,6 +56,13 @@ recipe "default" {
     """
   }
 
+  task "ui-single" description="Build the UI as a single index.html bundle" {
+    run shell="""
+      cd ui
+      pnpm run build:single
+    """
+  }
+
   task "check" description="Run all repository verification tasks" {
     depends-on "fmt"
     depends-on "clippy"

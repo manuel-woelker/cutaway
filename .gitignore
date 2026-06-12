@@ -1,6 +1,7 @@
 /target
 /ui/node_modules
 /ui/dist
+/ui/dist-single
 /ui/*.tsbuildinfo
 /ui/vite.config.d.ts
 /ui/vite.config.js
