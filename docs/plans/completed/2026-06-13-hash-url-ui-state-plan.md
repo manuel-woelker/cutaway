@@ -85,23 +85,39 @@ When the hash changes externally:
 
 # What tasks are required?
 
-- [ ] Add a typed UI state model for hash-backed state.
-- [ ] Add hash parse and serialize helpers using `URLSearchParams`.
-- [ ] Preserve unknown state keys when updating `selectedComponent`.
-- [ ] Add a `hashchange` listener path for external URL changes.
-- [ ] Wire `InventoryWorkspace` selection state to the hash state helpers.
-- [ ] Ensure invalid or missing component IDs fall back to the first available component.
-- [ ] Ensure selecting a component updates the URL hash and lets `hashchange` update in-memory state.
-- [ ] Keep presentational components free of URL parsing logic.
-- [ ] Run `pnpm run check`.
-- [ ] Run `pnpm run build`.
-- [ ] Run `pnpm run build:single`.
-- [ ] Refresh the embedded Rust UI resource from `ui/dist-single/index.html`.
-- [ ] Run `./scripts/check-code.sh`.
+- [x] Add a typed UI state model for hash-backed state.
+- [x] Add hash parse and serialize helpers using `URLSearchParams`.
+- [x] Preserve unknown state keys when updating `selectedComponent`.
+- [x] Add a `hashchange` listener path for external URL changes.
+- [x] Wire `InventoryWorkspace` selection state to the hash state helpers.
+- [x] Ensure invalid or missing component IDs fall back to the first available component.
+- [x] Ensure selecting a component updates the URL hash and lets `hashchange` update in-memory state.
+- [x] Keep presentational components free of URL parsing logic.
+- [x] Run `pnpm run check`.
+- [x] Run `pnpm run build`.
+- [x] Run `pnpm run build:single`.
+- [x] Refresh the embedded Rust UI resource from `ui/dist-single/index.html`.
+- [x] Run `./scripts/check-code.sh`.
 
-# What verification should be done?
+# What was implemented?
 
-Use automated checks:
+The UI now has a dedicated hash state module at `ui/src/state/hashUiState.ts`.
+It parses `#state=...`, serializes `selectedComponent`, preserves unknown state payload keys, and exposes a `hashchange` subscription helper.
+
+`InventoryWorkspace` now reads the selected component from hash state.
+User selection writes to `window.location.hash`, and the resulting `hashchange` updates in-memory selection state.
+Presentational components remain unaware of URL parsing.
+
+If the hash is missing or references an unavailable component, the first available component is selected.
+
+# What changed from the original plan?
+
+Manual browser verification was not performed in this environment.
+The implementation was verified with automated type/build checks and by refreshing the embedded single-file UI resource.
+
+# What verification was run?
+
+The following checks were run:
 
 ```bash
 cd ui
@@ -112,14 +128,7 @@ cd ..
 ./scripts/check-code.sh
 ```
 
-Manual verification should cover:
-
-- opening the UI with no hash selects the first component
-- selecting a component updates `window.location.hash`
-- reloading with a valid selected component hash restores that selection
-- reloading with an invalid selected component hash falls back cleanly
-- editing the hash manually updates selection when the ID is valid
-- the embedded single-file UI resource is refreshed after the UI build
+The embedded single-file UI resource was refreshed from `ui/dist-single/index.html`.
 
 # What assumptions are we making?
 

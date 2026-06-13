@@ -1,6 +1,11 @@
-import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 
 import { buildComponentGraph } from "../graph/componentGraphModel";
+import {
+  onHashUiStateChange,
+  parseHashUiState,
+  writeSelectedComponentToHash,
+} from "../state/hashUiState";
 import type { ComponentInventory } from "../types/componentInventory";
 import { ComponentDetails } from "./ComponentDetails";
 import { ComponentGraph } from "./ComponentGraph";
@@ -17,13 +22,34 @@ export function InventoryWorkspace(props: InventoryWorkspaceProps) {
     buildComponentGraph(props.inventory.components, props.inventory.dependencies),
   );
 
-  createEffect(() => {
+  const selectFromHashState = (selectedComponent: string | undefined) => {
     const nodes = graph().nodes;
-    const currentSelection = selectedId();
 
-    if (nodes.length > 0 && !nodes.some((node) => node.id === currentSelection)) {
-      setSelectedId(nodes[0].id);
+    if (nodes.length === 0) {
+      setSelectedId(undefined);
+      return;
     }
+
+    if (selectedComponent && nodes.some((node) => node.id === selectedComponent)) {
+      setSelectedId(selectedComponent);
+      return;
+    }
+
+    setSelectedId(nodes[0].id);
+  };
+
+  onMount(() => {
+    selectFromHashState(parseHashUiState(window.location.hash).selectedComponent);
+
+    const unsubscribe = onHashUiStateChange((state) => {
+      selectFromHashState(state.selectedComponent);
+    });
+
+    onCleanup(unsubscribe);
+  });
+
+  createEffect(() => {
+    selectFromHashState(parseHashUiState(window.location.hash).selectedComponent);
   });
 
   const selectedComponent = createMemo(() => {
@@ -36,7 +62,7 @@ export function InventoryWorkspace(props: InventoryWorkspaceProps) {
       <ComponentGraph
         graph={graph()}
         selectedId={selectedId()}
-        onSelect={setSelectedId}
+        onSelect={writeSelectedComponentToHash}
       />
 
       <Show when={selectedComponent()}>
