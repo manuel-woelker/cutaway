@@ -1,26 +1,28 @@
-use std::collections::BTreeMap;
-
 use crate::api_error::ApiError;
 use crate::api_request::ApiRequest;
 use crate::api_response::ApiResponse;
-use crate::component::Component;
-use crate::component_dependency::ComponentDependency;
-use crate::component_inventory::ComponentInventory;
-use crate::component_metrics::ComponentMetrics;
 use crate::get_component_inventory_request::GetComponentInventoryRequest;
 use crate::http_request::HttpRequest;
 use crate::http_result::HttpResult;
+use crate::registry::CutawayRegistry;
 
 const INDEX_HTML: &str = include_str!("../resources/index.html");
 
 /// Handles Cutaway HTTP requests.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Handler;
+#[derive(Clone, Default)]
+pub struct Handler {
+    registry: CutawayRegistry,
+}
 
 impl Handler {
     /// Creates a handler.
     pub fn new() -> Self {
-        Self
+        Self::with_registry(CutawayRegistry::default())
+    }
+
+    /// Creates a handler backed by a registry.
+    pub fn with_registry(registry: CutawayRegistry) -> Self {
+        Self { registry }
     }
 
     /// Handles a request and returns a JSON response body.
@@ -53,7 +55,12 @@ impl Handler {
     }
 
     fn handle_get_component_inventory(&self, request: GetComponentInventoryRequest) -> HttpResult {
-        let inventory = sample_component_inventory(request);
+        let inventory = self.registry.component_inventory(
+            request.environment.unwrap_or_else(|| "local".to_string()),
+            request.include_metrics,
+            request.include_configuration,
+        );
+
         self.serialize_response(ApiResponse::success(inventory))
     }
 
@@ -85,98 +92,16 @@ fn fallback_internal_error_body(error: serde_json::Error) -> HttpResult {
     )
 }
 
-fn sample_component_inventory(request: GetComponentInventoryRequest) -> ComponentInventory {
-    let environment = request.environment.unwrap_or_else(|| "local".to_string());
-    let include_metrics = request.include_metrics;
-    let include_configuration = request.include_configuration;
-
-    ComponentInventory {
-        inventory_id: "inv_sample_01".to_string(),
-        generated_at: "2026-06-11T10:45:00Z".to_string(),
-        environment,
-        components: vec![
-            sample_component(
-                SampleComponent {
-                    id: "api-gateway",
-                    name: "API Gateway",
-                    status: "healthy",
-                    description: "Terminates external traffic and routes requests into the system.",
-                    tags: vec!["edge", "http"],
-                    metrics: ComponentMetrics {
-                        latency_ms: 18,
-                        requests_per_minute: 1850,
-                        error_rate: 0.03,
-                    },
-                },
-                include_metrics,
-                include_configuration,
-            ),
-            sample_component(
-                SampleComponent {
-                    id: "component-catalog",
-                    name: "Component Catalog",
-                    status: "busy",
-                    description: "Stores discovered components and their dependency relationships.",
-                    tags: vec!["core"],
-                    metrics: ComponentMetrics {
-                        latency_ms: 41,
-                        requests_per_minute: 1320,
-                        error_rate: 0.14,
-                    },
-                },
-                include_metrics,
-                include_configuration,
-            ),
-        ],
-        dependencies: vec![ComponentDependency {
-            from: "api-gateway".to_string(),
-            to: "component-catalog".to_string(),
-            label: Some("queries".to_string()),
-        }],
-    }
-}
-
-struct SampleComponent {
-    id: &'static str,
-    name: &'static str,
-    status: &'static str,
-    description: &'static str,
-    tags: Vec<&'static str>,
-    metrics: ComponentMetrics,
-}
-
-fn sample_component(
-    sample: SampleComponent,
-    include_metrics: bool,
-    include_configuration: bool,
-) -> Component {
-    Component {
-        id: sample.id.to_string(),
-        name: sample.name.to_string(),
-        status: sample.status.to_string(),
-        description: Some(sample.description.to_string()),
-        tags: sample.tags.into_iter().map(str::to_string).collect(),
-        metrics: include_metrics.then_some(sample.metrics),
-        configuration: include_configuration.then(sample_configuration),
-    }
-}
-
-fn sample_configuration() -> BTreeMap<String, String> {
-    BTreeMap::from([
-        ("runtime".to_string(), "container".to_string()),
-        ("region".to_string(), "eu-central-1".to_string()),
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
+    use crate::registry::CutawayRegistry;
     use crate::{Handler, HttpRequest};
 
     #[test]
     fn returns_component_inventory() {
-        let handler = Handler::new();
+        let handler = Handler::with_registry(sample_registry());
 
         let result = handler.handle(HttpRequest {
             method: "POST",
@@ -200,7 +125,7 @@ mod tests {
 
     #[test]
     fn omits_metrics_and_configuration_when_not_requested() {
-        let handler = Handler::new();
+        let handler = Handler::with_registry(sample_registry());
 
         let result = handler.handle(HttpRequest {
             method: "POST",
@@ -216,7 +141,7 @@ mod tests {
 
     #[test]
     fn includes_configuration_when_requested() {
-        let handler = Handler::new();
+        let handler = Handler::with_registry(sample_registry());
 
         let result = handler.handle(HttpRequest {
             method: "POST",
@@ -267,5 +192,44 @@ mod tests {
                 "text/html; charset=utf-8".to_string()
             )]
         );
+    }
+
+    fn sample_registry() -> CutawayRegistry {
+        let registry = CutawayRegistry::default();
+
+        registry.register_component(|component| {
+            component.set_id("api-gateway");
+            component.set_name("API Gateway");
+            component.set_status("healthy");
+            component.set_description(
+                "Terminates external traffic and routes requests into the system.",
+            );
+            component.add_tag("edge");
+            component.add_tag("http");
+            component.set_metrics(18, 1850, 0.03);
+            component.set_configuration("runtime", "container");
+            component.set_configuration("region", "eu-central-1");
+        });
+
+        registry.register_component(|component| {
+            component.set_id("component-catalog");
+            component.set_name("Component Catalog");
+            component.set_status("busy");
+            component.set_description(
+                "Stores discovered components and their dependency relationships.",
+            );
+            component.add_tag("core");
+            component.set_metrics(41, 1320, 0.14);
+            component.set_configuration("runtime", "container");
+            component.set_configuration("region", "eu-central-1");
+        });
+
+        registry.register_dependency(|dependency| {
+            dependency.set_from("api-gateway");
+            dependency.set_to("component-catalog");
+            dependency.set_label("queries");
+        });
+
+        registry
     }
 }
