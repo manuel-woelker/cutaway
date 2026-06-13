@@ -125,6 +125,7 @@ fn dummy_registry() -> CutawayRegistry {
             status: "healthy",
             description: "Terminates external traffic and routes requests into the system.",
             tags: &["edge", "http"],
+            level: 0,
             latency_ms: 18,
             requests_per_minute: 1850,
             error_rate: 0.03,
@@ -140,6 +141,7 @@ fn dummy_registry() -> CutawayRegistry {
             status: "healthy",
             description: "Validates user sessions and service-to-service credentials.",
             tags: &["security", "oauth"],
+            level: 1,
             latency_ms: 24,
             requests_per_minute: 920,
             error_rate: 0.08,
@@ -155,6 +157,7 @@ fn dummy_registry() -> CutawayRegistry {
             status: "busy",
             description: "Stores discovered components and their dependency relationships.",
             tags: &["core", "graph"],
+            level: 1,
             latency_ms: 41,
             requests_per_minute: 1320,
             error_rate: 0.14,
@@ -170,6 +173,7 @@ fn dummy_registry() -> CutawayRegistry {
             status: "busy",
             description: "Collects runtime snapshots from configured systems.",
             tags: &["worker", "runtime"],
+            level: 2,
             latency_ms: 72,
             requests_per_minute: 430,
             error_rate: 0.22,
@@ -185,6 +189,7 @@ fn dummy_registry() -> CutawayRegistry {
             status: "healthy",
             description: "Buffers topology changes and metric updates for downstream views.",
             tags: &["queue", "events"],
+            level: 3,
             latency_ms: 9,
             requests_per_minute: 2100,
             error_rate: 0.01,
@@ -200,6 +205,7 @@ fn dummy_registry() -> CutawayRegistry {
             status: "degraded",
             description: "Persists component state, metric samples, and inspection history.",
             tags: &["database", "storage"],
+            level: 4,
             latency_ms: 116,
             requests_per_minute: 760,
             error_rate: 1.4,
@@ -215,6 +221,7 @@ fn dummy_registry() -> CutawayRegistry {
             status: "unknown",
             description: "Sends alerts when topology or health signals change.",
             tags: &["alerts", "email"],
+            level: 4,
             latency_ms: 33,
             requests_per_minute: 180,
             error_rate: 0.0,
@@ -266,6 +273,7 @@ struct DummyComponent {
     status: &'static str,
     description: &'static str,
     tags: &'static [&'static str],
+    level: u32,
     latency_ms: u32,
     requests_per_minute: u32,
     error_rate: f32,
@@ -282,6 +290,7 @@ fn register_component(registry: &CutawayRegistry, dummy: DummyComponent) {
         for tag in dummy.tags {
             component.add_tag(*tag);
         }
+        component.set_level(dummy.level);
         component.set_metrics(
             dummy.latency_ms,
             dummy.requests_per_minute,

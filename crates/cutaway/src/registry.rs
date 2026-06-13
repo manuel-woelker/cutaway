@@ -6,6 +6,7 @@ use parking_lot::RwLock;
 use crate::component::Component;
 use crate::component_dependency::ComponentDependency;
 use crate::component_inventory::ComponentInventory;
+use crate::component_layout_hints::ComponentLayoutHints;
 use crate::component_metrics::ComponentMetrics;
 
 /// Shared registry for components discovered or declared by an embedding application.
@@ -28,6 +29,7 @@ pub struct ComponentDescription {
     status: Option<String>,
     description: Option<String>,
     tags: Vec<String>,
+    level: Option<u32>,
     metrics: Option<ComponentMetrics>,
     configuration: BTreeMap<String, String>,
 }
@@ -56,6 +58,11 @@ impl ComponentDescription {
     /// Adds a label for filtering and grouping.
     pub fn add_tag(&mut self, tag: impl Into<String>) {
         self.tags.push(tag.into());
+    }
+
+    /// Sets the preferred graph hierarchy level.
+    pub fn set_level(&mut self, level: u32) {
+        self.level = Some(level);
     }
 
     /// Sets lightweight runtime metrics.
@@ -166,6 +173,9 @@ impl ComponentDescription {
             status: self.status.clone().unwrap_or_else(|| "unknown".to_string()),
             description: self.description.clone(),
             tags: self.tags.clone(),
+            layout_hints: self
+                .level
+                .map(|level| ComponentLayoutHints { level: Some(level) }),
             metrics: include_metrics.then(|| self.metrics.clone()).flatten(),
             configuration: include_configuration
                 .then(|| self.configuration.clone())
@@ -198,6 +208,7 @@ mod tests {
             component.set_status("healthy");
             component.set_description("Routes requests into the system.");
             component.add_tag("edge");
+            component.set_level(0);
             component.set_metrics(18, 1850, 0.03);
             component.set_configuration("runtime", "container");
         });
@@ -209,6 +220,13 @@ mod tests {
         assert_eq!(inventory.components[0].name, "API Gateway");
         assert_eq!(inventory.components[0].status, "healthy");
         assert_eq!(inventory.components[0].tags, vec!["edge"]);
+        assert_eq!(
+            inventory.components[0]
+                .layout_hints
+                .as_ref()
+                .and_then(|hints| hints.level),
+            Some(0)
+        );
         assert!(inventory.components[0].metrics.is_some());
         assert!(inventory.components[0].configuration.is_some());
     }

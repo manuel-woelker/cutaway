@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::component_layout_hints::ComponentLayoutHints;
 use crate::component_metrics::ComponentMetrics;
 
 /// Component entry returned in the inventory graph.
@@ -24,6 +25,10 @@ pub struct Component {
     /// Labels for filtering and grouping.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+
+    /// Optional graph layout guidance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout_hints: Option<ComponentLayoutHints>,
 
     /// Lightweight runtime metrics, when requested and available.
     #[serde(skip_serializing_if = "Option::is_none")]

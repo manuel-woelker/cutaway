@@ -1,6 +1,6 @@
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
 
-import { layoutComponents, resolveGraphEdges } from "../graph/componentGraphModel";
+import { buildComponentGraph } from "../graph/componentGraphModel";
 import type { ComponentInventory } from "../types/componentInventory";
 import { ComponentDetails } from "./ComponentDetails";
 import { ComponentGraph } from "./ComponentGraph";
@@ -13,11 +13,12 @@ type InventoryWorkspaceProps = {
 export function InventoryWorkspace(props: InventoryWorkspaceProps) {
   const [selectedId, setSelectedId] = createSignal<string>();
 
-  const graphNodes = createMemo(() => layoutComponents(props.inventory.components));
-  const graphEdges = createMemo(() => resolveGraphEdges(props.inventory.dependencies, graphNodes()));
+  const graph = createMemo(() =>
+    buildComponentGraph(props.inventory.components, props.inventory.dependencies),
+  );
 
   createEffect(() => {
-    const nodes = graphNodes();
+    const nodes = graph().nodes;
     const currentSelection = selectedId();
 
     if (nodes.length > 0 && !nodes.some((node) => node.id === currentSelection)) {
@@ -26,15 +27,14 @@ export function InventoryWorkspace(props: InventoryWorkspaceProps) {
   });
 
   const selectedComponent = createMemo(() => {
-    const nodes = graphNodes();
+    const nodes = graph().nodes;
     return nodes.find((component) => component.id === selectedId()) ?? nodes[0];
   });
 
   return (
     <div class="content-grid">
       <ComponentGraph
-        nodes={graphNodes()}
-        edges={graphEdges()}
+        graph={graph()}
         selectedId={selectedId()}
         onSelect={setSelectedId}
       />

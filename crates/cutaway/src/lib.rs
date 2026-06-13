@@ -6,6 +6,7 @@ mod api_response;
 mod component;
 mod component_dependency;
 mod component_inventory;
+mod component_layout_hints;
 mod component_metrics;
 mod get_component_inventory_request;
 mod handler;

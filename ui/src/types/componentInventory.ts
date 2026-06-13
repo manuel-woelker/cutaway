@@ -15,6 +15,9 @@ export type InventoryComponent = {
   status: ComponentStatus;
   description?: string;
   tags?: string[];
+  layoutHints?: {
+    level?: number;
+  };
   metrics?: ComponentMetrics;
   configuration?: Record<string, string>;
 };

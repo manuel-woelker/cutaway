@@ -62,6 +62,9 @@ Successful responses have `error: null` and a `data` object.
         "status": "healthy",
         "description": "Terminates external traffic and routes requests into the system.",
         "tags": ["edge", "http"],
+        "layoutHints": {
+          "level": 0
+        },
         "metrics": {
           "latencyMs": 18,
           "requestsPerMinute": 1850,
@@ -109,8 +112,15 @@ Successful responses have `error: null` and a `data` object.
 | `status` | string | Yes | Current known health state. Initial values: `healthy`, `degraded`, `busy`, `unknown`. |
 | `description` | string | No | Short human-readable summary. |
 | `tags` | string[] | No | Labels for filtering and grouping. |
+| `layoutHints` | object | No | Optional graph layout guidance. |
 | `metrics` | object | No | Lightweight runtime metrics. Present when `includeMetrics=true` and data is available. |
 | `configuration` | object | No | Non-secret configuration summary. Present when `includeConfiguration=true` and data is available. |
+
+# What layout hints can a component have?
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `level` | number | No | Preferred hierarchy level or graph column for the component. Lower values should appear earlier in the dependency hierarchy. |
 
 # What fields does a dependency have?
 

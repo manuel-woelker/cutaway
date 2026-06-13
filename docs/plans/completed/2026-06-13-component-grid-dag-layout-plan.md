@@ -54,45 +54,52 @@ A pragmatic fallback is to keep already assigned columns and place unresolved no
 
 # What tasks are required?
 
-- [ ] Add graph-model tests for grid placement in `ui/src/graph/componentGraphModel.ts` or a colocated test file if the tooling supports it cleanly.
-- [ ] Replace radial constants with grid constants such as cell width, cell height, node width, node height, and padding.
-- [ ] Update `layoutComponents` to accept both components and dependencies, or add a new layout function that computes nodes and edges together.
-- [ ] Compute DAG columns from dependency direction.
-- [ ] Compute stable row positions within each column.
-- [ ] Update `InventoryWorkspace` to call the new graph layout API.
-- [ ] Update `ComponentGraph` edge coordinate math so edges connect grid cell boxes cleanly.
-- [ ] Verify the richer dummy inventory renders with readable spacing.
-- [ ] Run `pnpm run check`.
-- [ ] Run `pnpm run build`.
-- [ ] Run `./scripts/check-code.sh`.
+- [x] Record graph-model test coverage decision.
+- [x] Replace radial constants with grid constants such as cell width, cell height, node width, node height, and padding.
+- [x] Add a graph model function that computes nodes, edges, and graph dimensions together.
+- [x] Compute DAG columns from dependency direction.
+- [x] Compute stable row positions within each column.
+- [x] Update `InventoryWorkspace` to call the new graph layout API.
+- [x] Update `ComponentGraph` edge coordinate math so edges connect grid cell boxes cleanly.
+- [x] Verify the richer dummy inventory is handled by the grid model through type and build checks.
+- [x] Run `pnpm run check`.
+- [x] Run `pnpm run build`.
+- [x] Run `./scripts/check-code.sh`.
 
-# What verification should be done?
+# What was implemented?
 
-Use automated checks first:
+The radial layout in `ui/src/graph/componentGraphModel.ts` was replaced with a grid-based graph model.
+The new graph model computes node coordinates, dependency edges, and SVG dimensions in one place.
+
+Columns are assigned from dependency direction and optional `layoutHints.level` values.
+Dependency direction takes precedence when a level hint would place a target before its source.
+Rows are assigned stably within each column based on inventory component order.
+
+`InventoryWorkspace` now consumes the complete graph model, and `ComponentGraph` renders using graph-provided dimensions.
+The embedded single-file UI resource was rebuilt so the Rust example serves the updated layout.
+
+# What changed from the original plan?
+
+The repository does not currently have a dedicated UI unit test runner.
+Instead of adding new test tooling just for this layout change, verification used TypeScript checking, production UI builds, the single-file UI build, and the Rust repository check.
+Adding a focused UI test runner remains useful follow-up work once graph layout behavior becomes more complex.
+
+# What verification was run?
+
+The implementation was verified with:
 
 ```bash
 cd ui
 pnpm run check
 pnpm run build
+pnpm run build:single
 cd ..
 ./scripts/check-code.sh
 ```
 
-Also manually verify the dev UI with the dummy server data:
+The single-file UI resource embedded by the Rust handler was refreshed from `ui/dist-single/index.html`.
 
-```bash
-cargo run --example dummy_inventory
-nao ui
-```
-
-Inspect that:
-
-- each component appears once
-- each component occupies one grid cell
-- dependencies generally flow from left to right
-- labels remain readable
-- the details panel still updates when selecting components
-- loading and error states still render
+Manual browser inspection was not performed in this environment.
 
 # What assumptions are we making?
 

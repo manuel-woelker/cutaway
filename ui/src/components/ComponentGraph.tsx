@@ -1,18 +1,14 @@
 import { For } from "solid-js";
 
 import {
-  graphHeight,
-  graphWidth,
+  type ComponentGraphModel,
   nodeHeight,
   nodeWidth,
-  type GraphEdge,
-  type GraphNode,
 } from "../graph/componentGraphModel";
 import { statusLabels } from "./statusLabels";
 
 type ComponentGraphProps = {
-  nodes: GraphNode[];
-  edges: GraphEdge[];
+  graph: ComponentGraphModel;
   selectedId?: string;
   onSelect: (componentId: string) => void;
 };
@@ -21,7 +17,12 @@ type ComponentGraphProps = {
 export function ComponentGraph(props: ComponentGraphProps) {
   return (
     <section class="graph-panel" aria-label="System component graph">
-      <svg class="graph" viewBox={`0 0 ${graphWidth} ${graphHeight}`} role="img" aria-labelledby="graph-title">
+      <svg
+        class="graph"
+        viewBox={`0 0 ${props.graph.width} ${props.graph.height}`}
+        role="img"
+        aria-labelledby="graph-title"
+      >
         <title id="graph-title">Runtime components and dependencies</title>
         <defs>
           <marker
@@ -37,7 +38,7 @@ export function ComponentGraph(props: ComponentGraphProps) {
           </marker>
         </defs>
 
-        <For each={props.edges}>
+        <For each={props.graph.edges}>
           {(edge) => (
             <g class="edge">
               <line
@@ -57,7 +58,7 @@ export function ComponentGraph(props: ComponentGraphProps) {
           )}
         </For>
 
-        <For each={props.nodes}>
+        <For each={props.graph.nodes}>
           {(component) => (
             <g
               classList={{
