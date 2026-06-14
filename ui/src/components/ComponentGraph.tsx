@@ -51,6 +51,8 @@ export function ComponentGraph(props: ComponentGraphProps) {
               <text
                 x={(edge.source.x + edge.source.width + edge.target.x) / 2}
                 y={(edge.source.y + edge.target.y) / 2 + 24}
+                dominant-baseline="middle"
+                text-anchor="middle"
               >
                 {edge.label ?? "depends on"}
               </text>
