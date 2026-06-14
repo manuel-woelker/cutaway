@@ -1,28 +1,33 @@
-use cutaway::registry::CutawayRegistry;
-use cutaway::{CutawayServer, Handler};
-
-const ADDRESS: &str = "127.0.0.1:3000";
+const PORT: u16 = 3000;
 
 fn main() {
-    let handler = Handler::with_registry(dummy_registry());
-    let server = CutawayServer::bind(ADDRESS, handler).expect("failed to bind HTTP server");
+    let cutaway = cutaway::init()
+        .with_http_server(PORT)
+        .start()
+        .expect("failed to start Cutaway");
 
-    println!("Serving Cutaway at http://{ADDRESS}/cutaway");
+    register_dummy_inventory(&cutaway);
+
+    let address = cutaway
+        .http_server_address()
+        .expect("Cutaway HTTP server should be enabled");
+
+    println!("Serving Cutaway at http://{address}/cutaway");
     println!("Try the UI:");
-    println!("curl -s http://{ADDRESS}/cutaway");
+    println!("curl -s http://{address}/cutaway");
     println!("Try the inventory API:");
     println!(
-        "curl -s http://{ADDRESS}/cutaway -H 'content-type: application/json' -d '{{\"type\":\"getComponentInventory\",\"environment\":\"local\",\"includeMetrics\":true,\"includeConfiguration\":true}}'"
+        "curl -s http://{address}/cutaway -H 'content-type: application/json' -d '{{\"type\":\"getComponentInventory\",\"environment\":\"local\",\"includeMetrics\":true,\"includeConfiguration\":true}}'"
     );
 
-    server.run().expect("failed to run HTTP server");
+    cutaway
+        .wait_for_http_server()
+        .expect("Cutaway HTTP server failed");
 }
 
-fn dummy_registry() -> CutawayRegistry {
-    let registry = CutawayRegistry::default();
-
+fn register_dummy_inventory(cutaway: &cutaway::Cutaway) {
     register_component(
-        &registry,
+        cutaway,
         DummyComponent {
             id: "api-gateway",
             name: "API Gateway",
@@ -38,7 +43,7 @@ fn dummy_registry() -> CutawayRegistry {
         },
     );
     register_component(
-        &registry,
+        cutaway,
         DummyComponent {
             id: "identity-service",
             name: "Identity Service",
@@ -54,7 +59,7 @@ fn dummy_registry() -> CutawayRegistry {
         },
     );
     register_component(
-        &registry,
+        cutaway,
         DummyComponent {
             id: "component-catalog",
             name: "Component Catalog",
@@ -70,7 +75,7 @@ fn dummy_registry() -> CutawayRegistry {
         },
     );
     register_component(
-        &registry,
+        cutaway,
         DummyComponent {
             id: "inspector-worker",
             name: "Inspector Worker",
@@ -86,7 +91,7 @@ fn dummy_registry() -> CutawayRegistry {
         },
     );
     register_component(
-        &registry,
+        cutaway,
         DummyComponent {
             id: "event-stream",
             name: "Event Stream",
@@ -102,7 +107,7 @@ fn dummy_registry() -> CutawayRegistry {
         },
     );
     register_component(
-        &registry,
+        cutaway,
         DummyComponent {
             id: "runtime-store",
             name: "Runtime Store",
@@ -118,7 +123,7 @@ fn dummy_registry() -> CutawayRegistry {
         },
     );
     register_component(
-        &registry,
+        cutaway,
         DummyComponent {
             id: "notification-service",
             name: "Notification Service",
@@ -134,41 +139,24 @@ fn dummy_registry() -> CutawayRegistry {
         },
     );
 
+    register_dependency(cutaway, "api-gateway", "identity-service", "authenticates");
+    register_dependency(cutaway, "api-gateway", "component-catalog", "queries");
     register_dependency(
-        &registry,
-        "api-gateway",
-        "identity-service",
-        "authenticates",
-    );
-    register_dependency(&registry, "api-gateway", "component-catalog", "queries");
-    register_dependency(
-        &registry,
+        cutaway,
         "component-catalog",
         "inspector-worker",
         "dispatches",
     );
-    register_dependency(&registry, "inspector-worker", "event-stream", "publishes");
+    register_dependency(cutaway, "inspector-worker", "event-stream", "publishes");
     register_dependency(
-        &registry,
+        cutaway,
         "inspector-worker",
         "runtime-store",
         "writes snapshots",
     );
-    register_dependency(&registry, "event-stream", "runtime-store", "persists");
-    register_dependency(
-        &registry,
-        "identity-service",
-        "runtime-store",
-        "reads policy",
-    );
-    register_dependency(
-        &registry,
-        "event-stream",
-        "notification-service",
-        "notifies",
-    );
-
-    registry
+    register_dependency(cutaway, "event-stream", "runtime-store", "persists");
+    register_dependency(cutaway, "identity-service", "runtime-store", "reads policy");
+    register_dependency(cutaway, "event-stream", "notification-service", "notifies");
 }
 
 struct DummyComponent {
@@ -185,8 +173,8 @@ struct DummyComponent {
     region: &'static str,
 }
 
-fn register_component(registry: &CutawayRegistry, dummy: DummyComponent) {
-    registry.register_component(|component| {
+fn register_component(cutaway: &cutaway::Cutaway, dummy: DummyComponent) {
+    cutaway.register_component(|component| {
         component.set_id(dummy.id);
         component.set_name(dummy.name);
         component.set_status(dummy.status);
@@ -205,8 +193,8 @@ fn register_component(registry: &CutawayRegistry, dummy: DummyComponent) {
     });
 }
 
-fn register_dependency(registry: &CutawayRegistry, from: &str, to: &str, label: &str) {
-    registry.register_dependency(|dependency| {
+fn register_dependency(cutaway: &cutaway::Cutaway, from: &str, to: &str, label: &str) {
+    cutaway.register_dependency(|dependency| {
         dependency.set_from(from);
         dependency.set_to(to);
         dependency.set_label(label);

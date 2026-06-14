@@ -1,4 +1,5 @@
 use std::fmt::{Display, Formatter};
+use std::net::SocketAddr;
 
 use tiny_http::{Header, Request, Response, Server};
 
@@ -57,6 +58,11 @@ impl CutawayServer {
         }
 
         Ok(())
+    }
+
+    /// Returns the bound socket address when the server listens on an IP socket.
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.server.server_addr().to_ip()
     }
 
     #[cfg(test)]

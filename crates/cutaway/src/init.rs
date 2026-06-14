@@ -1,0 +1,252 @@
+use crate::registry::{ComponentDescription, CutawayRegistry, DependencyDescription};
+
+#[cfg(feature = "server")]
+use crate::{CutawayServer, CutawayServerError, Handler};
+
+#[cfg(feature = "server")]
+use std::net::SocketAddr;
+
+#[cfg(feature = "server")]
+use std::thread::{self, JoinHandle};
+
+/// Creates a builder for initializing Cutaway in an embedding application.
+pub fn init() -> CutawayBuilder {
+    CutawayBuilder::new()
+}
+
+/// Builder for Cutaway runtime initialization.
+pub struct CutawayBuilder {
+    #[cfg(feature = "server")]
+    http_port: Option<u16>,
+}
+
+impl Default for CutawayBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CutawayBuilder {
+    /// Creates a builder for a runtime with an implicit component registry.
+    pub fn new() -> Self {
+        Self {
+            #[cfg(feature = "server")]
+            http_port: None,
+        }
+    }
+
+    /// Enables the built-in HTTP server on `127.0.0.1:{port}`.
+    #[cfg(feature = "server")]
+    pub fn with_http_server(mut self, port: u16) -> Self {
+        self.http_port = Some(port);
+        self
+    }
+
+    /// Starts the configured Cutaway runtime.
+    pub fn start(self) -> Result<Cutaway, CutawayInitError> {
+        let registry = CutawayRegistry::default();
+
+        #[cfg(feature = "server")]
+        let http_server = self
+            .http_port
+            .map(|port| start_http_server(registry.clone(), port))
+            .transpose()?;
+
+        Ok(Cutaway {
+            registry,
+            #[cfg(feature = "server")]
+            http_server,
+        })
+    }
+}
+
+/// Initialized Cutaway runtime.
+pub struct Cutaway {
+    registry: CutawayRegistry,
+    #[cfg(feature = "server")]
+    http_server: Option<CutawayHttpServer>,
+}
+
+impl Cutaway {
+    /// Registers a component in the runtime registry.
+    pub fn register_component(&self, f: impl FnOnce(&mut ComponentDescription)) {
+        self.registry.register_component(f);
+    }
+
+    /// Registers a dependency edge in the runtime registry.
+    pub fn register_dependency(&self, f: impl FnOnce(&mut DependencyDescription)) {
+        self.registry.register_dependency(f);
+    }
+
+    /// Returns the registry used by the runtime.
+    pub fn registry(&self) -> CutawayRegistry {
+        self.registry.clone()
+    }
+
+    /// Returns the bound HTTP server address when the server is enabled.
+    #[cfg(feature = "server")]
+    pub fn http_server_address(&self) -> Option<SocketAddr> {
+        self.http_server
+            .as_ref()
+            .and_then(CutawayHttpServer::address)
+    }
+
+    /// Waits for the background HTTP server thread to exit.
+    #[cfg(feature = "server")]
+    pub fn wait_for_http_server(self) -> Result<(), CutawayInitError> {
+        let Some(http_server) = self.http_server else {
+            return Ok(());
+        };
+
+        http_server.join()
+    }
+}
+
+#[cfg(feature = "server")]
+struct CutawayHttpServer {
+    address: Option<SocketAddr>,
+    thread: JoinHandle<Result<(), CutawayServerError>>,
+}
+
+#[cfg(feature = "server")]
+impl CutawayHttpServer {
+    fn address(&self) -> Option<SocketAddr> {
+        self.address
+    }
+
+    fn join(self) -> Result<(), CutawayInitError> {
+        self.thread
+            .join()
+            .map_err(|_| CutawayInitError::HttpServerThreadPanicked)?
+            .map_err(CutawayInitError::HttpServer)
+    }
+}
+
+/// Errors returned while initializing or waiting on the Cutaway runtime.
+#[derive(Debug)]
+pub enum CutawayInitError {
+    /// The built-in HTTP server failed.
+    #[cfg(feature = "server")]
+    HttpServer(CutawayServerError),
+
+    /// The built-in HTTP server thread panicked.
+    #[cfg(feature = "server")]
+    HttpServerThreadPanicked,
+}
+
+impl std::fmt::Display for CutawayInitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            #[cfg(feature = "server")]
+            Self::HttpServer(error) => write!(f, "HTTP server failed: {error}"),
+            #[cfg(feature = "server")]
+            Self::HttpServerThreadPanicked => write!(f, "HTTP server thread panicked"),
+            #[cfg(not(feature = "server"))]
+            _ => write!(f, "Cutaway initialization failed"),
+        }
+    }
+}
+
+impl std::error::Error for CutawayInitError {}
+
+#[cfg(feature = "server")]
+fn start_http_server(
+    registry: CutawayRegistry,
+    port: u16,
+) -> Result<CutawayHttpServer, CutawayInitError> {
+    let address = format!("127.0.0.1:{port}");
+    let server = CutawayServer::bind(address, Handler::with_registry(registry))
+        .map_err(CutawayInitError::HttpServer)?;
+    let address = server.local_addr();
+    let thread = thread::spawn(move || server.run());
+
+    Ok(CutawayHttpServer { address, thread })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::init;
+
+    #[test]
+    fn creates_a_registry_without_starting_services() {
+        let runtime = init().start().unwrap();
+
+        runtime.register_component(|component| {
+            component.set_id("api-gateway");
+            component.set_name("API Gateway");
+        });
+
+        let inventory = runtime.registry().component_inventory("test", false, false);
+
+        assert_eq!(inventory.components[0].id, "api-gateway");
+    }
+
+    #[test]
+    fn creates_a_shared_registry_for_the_runtime() {
+        let runtime = init().start().unwrap();
+        let registry = runtime.registry();
+
+        runtime.register_component(|component| {
+            component.set_id("component-catalog");
+            component.set_name("Component Catalog");
+        });
+
+        let inventory = registry.component_inventory("test", false, false);
+
+        assert_eq!(inventory.components[0].id, "component-catalog");
+    }
+
+    #[cfg(feature = "server")]
+    mod server_tests {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+
+        use super::init;
+        use crate::CutawayInitError;
+
+        #[test]
+        fn starts_http_server_on_configured_port() {
+            let runtime = init().with_http_server(0).start().unwrap();
+            runtime.register_component(|component| {
+                component.set_id("api-gateway");
+                component.set_name("API Gateway");
+            });
+
+            let address = runtime
+                .http_server_address()
+                .expect("HTTP server should have a socket address");
+            let body = r#"{"type":"getComponentInventory","environment":"test"}"#;
+            let response = send_raw_request(
+                address,
+                &format!(
+                    "POST /cutaway HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                ),
+            );
+
+            assert!(response.starts_with("HTTP/1.1 200 OK"));
+            assert!(response.contains(r#""id":"api-gateway""#));
+        }
+
+        #[test]
+        fn reports_http_server_bind_errors() {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+
+            let result = init().with_http_server(port).start();
+
+            assert!(matches!(result, Err(CutawayInitError::HttpServer(_))));
+        }
+
+        fn send_raw_request(address: std::net::SocketAddr, raw_request: &str) -> String {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(raw_request.as_bytes()).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        }
+    }
+}
