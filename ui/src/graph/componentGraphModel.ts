@@ -3,12 +3,12 @@ import type { InventoryComponent, InventoryDependency } from "../types/component
 export const minGraphWidth = 1040;
 export const minGraphHeight = 560;
 export const nodeWidth = 190;
-export const nodeHeight = 76;
+export const nodeHeight = 96;
 
 const graphPaddingX = 60;
 const graphPaddingY = 60;
 const gridColumnWidth = 250;
-const gridRowHeight = 130;
+const gridRowHeight = 150;
 
 /** Component node with grid coordinates and SVG coordinates for rendering. */
 export type GraphNode = InventoryComponent & {

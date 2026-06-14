@@ -37,4 +37,8 @@ pub struct Component {
     /// Non-secret configuration summary, when requested and available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub configuration: Option<BTreeMap<String, String>>,
+
+    /// High-signal configuration values intended for graph labels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_configuration: Option<BTreeMap<String, String>>,
 }

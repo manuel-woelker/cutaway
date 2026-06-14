@@ -20,6 +20,7 @@ export type InventoryComponent = {
   };
   metrics?: ComponentMetrics;
   configuration?: Record<string, string>;
+  keyConfiguration?: Record<string, string>;
 };
 
 /** Directed dependency edge returned by the inventory API. */

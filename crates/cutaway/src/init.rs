@@ -106,7 +106,7 @@ impl Cutaway {
             component.add_tag("cutaway");
             component.add_tag("runtime");
             component.set_level(0);
-            component.set_configuration("version", env!("CARGO_PKG_VERSION"));
+            component.set_key_configuration("version", env!("CARGO_PKG_VERSION"));
             component.set_configuration("registry", "implicit");
             component.set_configuration("selfRegistration", "enabled");
         });
@@ -144,7 +144,7 @@ impl Cutaway {
                 component.set_configuration("bindAddress", address.ip().to_string());
                 component.set_configuration("port", address.port().to_string());
                 component.set_configuration("path", "/cutaway");
-                component.set_configuration("url", format!("http://{address}/cutaway"));
+                component.set_key_configuration("url", format!("http://{address}/cutaway"));
             });
 
             self.register_dependency(|dependency| {
@@ -305,6 +305,13 @@ mod tests {
             Some(&"implicit".to_string())
         );
         assert_eq!(
+            cutaway
+                .key_configuration
+                .as_ref()
+                .and_then(|configuration| configuration.get("version")),
+            Some(&env!("CARGO_PKG_VERSION").to_string())
+        );
+        assert_eq!(
             registry
                 .configuration
                 .as_ref()
@@ -385,6 +392,13 @@ mod tests {
                     .as_ref()
                     .and_then(|configuration| configuration.get("path")),
                 Some(&"/cutaway".to_string())
+            );
+            assert_eq!(
+                server
+                    .key_configuration
+                    .as_ref()
+                    .and_then(|configuration| configuration.get("url")),
+                Some(&format!("http://{address}/cutaway"))
             );
             assert!(inventory.dependencies.iter().any(|dependency| {
                 dependency.from == "cutaway-http-server" && dependency.to == "cutaway-registry"

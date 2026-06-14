@@ -32,6 +32,7 @@ pub struct ComponentDescription {
     level: Option<u32>,
     metrics: Option<ComponentMetrics>,
     configuration: BTreeMap<String, String>,
+    key_configuration: BTreeMap<String, String>,
 }
 
 impl ComponentDescription {
@@ -77,6 +78,15 @@ impl ComponentDescription {
     /// Adds a non-secret configuration value.
     pub fn set_configuration(&mut self, key: impl Into<String>, value: impl Into<String>) {
         self.configuration.insert(key.into(), value.into());
+    }
+
+    /// Adds a high-signal non-secret configuration value for graph labels.
+    pub fn set_key_configuration(&mut self, key: impl Into<String>, value: impl Into<String>) {
+        let key = key.into();
+        let value = value.into();
+
+        self.configuration.insert(key.clone(), value.clone());
+        self.key_configuration.insert(key, value);
     }
 }
 
@@ -180,6 +190,9 @@ impl ComponentDescription {
             configuration: include_configuration
                 .then(|| self.configuration.clone())
                 .filter(|configuration| !configuration.is_empty()),
+            key_configuration: include_configuration
+                .then(|| self.key_configuration.clone())
+                .filter(|configuration| !configuration.is_empty()),
         }
     }
 }
@@ -211,6 +224,7 @@ mod tests {
             component.set_level(0);
             component.set_metrics(18, 1850, 0.03);
             component.set_configuration("runtime", "container");
+            component.set_key_configuration("region", "eu-central-1");
         });
 
         let inventory = registry.component_inventory("local", true, true);
@@ -229,6 +243,13 @@ mod tests {
         );
         assert!(inventory.components[0].metrics.is_some());
         assert!(inventory.components[0].configuration.is_some());
+        assert_eq!(
+            inventory.components[0]
+                .key_configuration
+                .as_ref()
+                .and_then(|configuration| configuration.get("region")),
+            Some(&"eu-central-1".to_string())
+        );
     }
 
     #[test]

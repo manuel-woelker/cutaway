@@ -2,6 +2,7 @@ import { For } from "solid-js";
 
 import {
   type ComponentGraphModel,
+  type GraphNode,
   nodeHeight,
   nodeWidth,
 } from "../graph/componentGraphModel";
@@ -12,6 +13,13 @@ type ComponentGraphProps = {
   selectedId?: string;
   onSelect: (componentId: string) => void;
 };
+
+type NodeKeyConfiguration = {
+  key: string;
+  value: string;
+};
+
+const maxNodeKeyConfigurations = 2;
 
 /** SVG graph renderer for the inventory view. */
 export function ComponentGraph(props: ComponentGraphProps) {
@@ -86,10 +94,37 @@ export function ComponentGraph(props: ComponentGraphProps) {
               <text class="node-meta" x="18" y="55">
                 {statusLabels[component.status]}
               </text>
+              <For each={nodeKeyConfiguration(component)}>
+                {(configuration, index) => (
+                  <text class="node-config" x="18" y={75 + index() * 15}>
+                    {configuration.key}: {configuration.value}
+                  </text>
+                )}
+              </For>
             </g>
           )}
         </For>
       </svg>
     </section>
   );
+}
+
+function nodeKeyConfiguration(component: GraphNode): NodeKeyConfiguration[] {
+  return Object.entries(component.keyConfiguration ?? {})
+    .sort(([left], [right]) => left.localeCompare(right))
+    .slice(0, maxNodeKeyConfigurations)
+    .map(([key, value]) => ({
+      key,
+      value: truncateNodeText(value),
+    }));
+}
+
+function truncateNodeText(value: string): string {
+  const maxLength = 24;
+
+  if (value.length <= maxLength) {
+    return value;
+  }
+
+  return `${value.slice(0, maxLength - 1)}...`;
 }
