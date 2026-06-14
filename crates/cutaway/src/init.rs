@@ -107,8 +107,6 @@ impl Cutaway {
             component.add_tag("runtime");
             component.set_level(0);
             component.set_key_configuration("version", env!("CARGO_PKG_VERSION"));
-            component.set_configuration("registry", "implicit");
-            component.set_configuration("selfRegistration", "enabled");
         });
 
         self.register_component(|component| {
@@ -119,9 +117,6 @@ impl Cutaway {
             component.add_tag("cutaway");
             component.add_tag("registry");
             component.set_level(1);
-            component.set_configuration("storage", "in-memory");
-            component.set_configuration("sharing", "cloneable-handle");
-            component.set_configuration("synchronization", "rwlock");
         });
 
         self.register_dependency(|dependency| {
@@ -140,10 +135,6 @@ impl Cutaway {
                 component.add_tag("cutaway");
                 component.add_tag("http");
                 component.set_level(1);
-                component.set_configuration("address", address.to_string());
-                component.set_configuration("bindAddress", address.ip().to_string());
-                component.set_configuration("port", address.port().to_string());
-                component.set_configuration("path", "/cutaway");
                 component.set_key_configuration("url", format!("http://{address}/cutaway"));
             });
 
@@ -288,11 +279,6 @@ mod tests {
             .iter()
             .find(|component| component.id == "cutaway")
             .expect("self inventory should include Cutaway");
-        let registry = inventory
-            .components
-            .iter()
-            .find(|component| component.id == "cutaway-registry")
-            .expect("self inventory should include the registry");
 
         assert!(component_ids.contains(&"cutaway"));
         assert!(component_ids.contains(&"cutaway-registry"));
@@ -301,8 +287,8 @@ mod tests {
             cutaway
                 .configuration
                 .as_ref()
-                .and_then(|configuration| configuration.get("registry")),
-            Some(&"implicit".to_string())
+                .map(std::collections::BTreeMap::len),
+            Some(1)
         );
         assert_eq!(
             cutaway
@@ -310,13 +296,6 @@ mod tests {
                 .as_ref()
                 .and_then(|configuration| configuration.get("version")),
             Some(&env!("CARGO_PKG_VERSION").to_string())
-        );
-        assert_eq!(
-            registry
-                .configuration
-                .as_ref()
-                .and_then(|configuration| configuration.get("storage")),
-            Some(&"in-memory".to_string())
         );
         assert!(inventory.dependencies.iter().any(|dependency| {
             dependency.from == "cutaway" && dependency.to == "cutaway-registry"
@@ -383,15 +362,8 @@ mod tests {
                 server
                     .configuration
                     .as_ref()
-                    .and_then(|configuration| configuration.get("address")),
-                Some(&address.to_string())
-            );
-            assert_eq!(
-                server
-                    .configuration
-                    .as_ref()
-                    .and_then(|configuration| configuration.get("path")),
-                Some(&"/cutaway".to_string())
+                    .map(std::collections::BTreeMap::len),
+                Some(1)
             );
             assert_eq!(
                 server
