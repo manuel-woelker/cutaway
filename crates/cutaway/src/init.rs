@@ -16,6 +16,7 @@ pub fn init() -> CutawayBuilder {
 
 /// Builder for Cutaway runtime initialization.
 pub struct CutawayBuilder {
+    register_self: bool,
     #[cfg(feature = "server")]
     http_port: Option<u16>,
 }
@@ -30,9 +31,16 @@ impl CutawayBuilder {
     /// Creates a builder for a runtime with an implicit component registry.
     pub fn new() -> Self {
         Self {
+            register_self: false,
             #[cfg(feature = "server")]
             http_port: None,
         }
+    }
+
+    /// Registers Cutaway's own runtime components during initialization.
+    pub fn register_self(mut self) -> Self {
+        self.register_self = true;
+        self
     }
 
     /// Enables the built-in HTTP server on `127.0.0.1:{port}`.
@@ -52,11 +60,17 @@ impl CutawayBuilder {
             .map(|port| start_http_server(registry.clone(), port))
             .transpose()?;
 
-        Ok(Cutaway {
+        let cutaway = Cutaway {
             registry,
             #[cfg(feature = "server")]
             http_server,
-        })
+        };
+
+        if self.register_self {
+            cutaway.register_self_components();
+        }
+
+        Ok(cutaway)
     }
 }
 
@@ -81,6 +95,61 @@ impl Cutaway {
     /// Returns the registry used by the runtime.
     pub fn registry(&self) -> CutawayRegistry {
         self.registry.clone()
+    }
+
+    fn register_self_components(&self) {
+        self.register_component(|component| {
+            component.set_id("cutaway");
+            component.set_name("Cutaway");
+            component.set_status("healthy");
+            component.set_description("Inspects and serves component inventory for this process.");
+            component.add_tag("cutaway");
+            component.add_tag("runtime");
+            component.set_level(0);
+        });
+
+        self.register_component(|component| {
+            component.set_id("cutaway-registry");
+            component.set_name("Cutaway Registry");
+            component.set_status("healthy");
+            component.set_description("Stores component descriptions and dependency edges.");
+            component.add_tag("cutaway");
+            component.add_tag("registry");
+            component.set_level(1);
+        });
+
+        self.register_dependency(|dependency| {
+            dependency.set_from("cutaway");
+            dependency.set_to("cutaway-registry");
+            dependency.set_label("stores inventory");
+        });
+
+        #[cfg(feature = "server")]
+        if let Some(address) = self.http_server_address() {
+            self.register_component(|component| {
+                component.set_id("cutaway-http-server");
+                component.set_name("Cutaway HTTP Server");
+                component.set_status("healthy");
+                component.set_description("Serves the Cutaway UI and component inventory API.");
+                component.add_tag("cutaway");
+                component.add_tag("http");
+                component.set_level(1);
+                component.set_configuration("address", address.to_string());
+                component.set_configuration("url", format!("http://{address}/cutaway"));
+            });
+
+            self.register_dependency(|dependency| {
+                dependency.set_from("cutaway");
+                dependency.set_to("cutaway-http-server");
+                dependency.set_label("serves UI and API");
+            });
+
+            self.register_dependency(|dependency| {
+                dependency.set_from("cutaway-http-server");
+                dependency.set_to("cutaway-registry");
+                dependency.set_label("reads inventory");
+            });
+        }
     }
 
     /// Returns the bound HTTP server address when the server is enabled.
@@ -196,6 +265,24 @@ mod tests {
         assert_eq!(inventory.components[0].id, "component-catalog");
     }
 
+    #[test]
+    fn register_self_adds_cutaway_and_registry_components() {
+        let runtime = init().register_self().start().unwrap();
+        let inventory = runtime.registry().component_inventory("test", false, false);
+        let component_ids: Vec<_> = inventory
+            .components
+            .iter()
+            .map(|component| component.id.as_str())
+            .collect();
+
+        assert!(component_ids.contains(&"cutaway"));
+        assert!(component_ids.contains(&"cutaway-registry"));
+        assert!(!component_ids.contains(&"cutaway-http-server"));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.from == "cutaway" && dependency.to == "cutaway-registry"
+        }));
+    }
+
     #[cfg(feature = "server")]
     mod server_tests {
         use std::io::{Read, Write};
@@ -237,6 +324,31 @@ mod tests {
             let result = init().with_http_server(port).start();
 
             assert!(matches!(result, Err(CutawayInitError::HttpServer(_))));
+        }
+
+        #[test]
+        fn register_self_adds_http_server_when_configured() {
+            let runtime = init().register_self().with_http_server(0).start().unwrap();
+            let address = runtime
+                .http_server_address()
+                .expect("HTTP server should have a socket address");
+            let inventory = runtime.registry().component_inventory("test", false, true);
+            let server = inventory
+                .components
+                .iter()
+                .find(|component| component.id == "cutaway-http-server")
+                .expect("self inventory should include the HTTP server");
+
+            assert_eq!(
+                server
+                    .configuration
+                    .as_ref()
+                    .and_then(|configuration| configuration.get("address")),
+                Some(&address.to_string())
+            );
+            assert!(inventory.dependencies.iter().any(|dependency| {
+                dependency.from == "cutaway-http-server" && dependency.to == "cutaway-registry"
+            }));
         }
 
         fn send_raw_request(address: std::net::SocketAddr, raw_request: &str) -> String {

@@ -2,6 +2,7 @@ const PORT: u16 = 3000;
 
 fn main() {
     let cutaway = cutaway::init()
+        .register_self()
         .with_http_server(PORT)
         .start()
         .expect("failed to start Cutaway");
