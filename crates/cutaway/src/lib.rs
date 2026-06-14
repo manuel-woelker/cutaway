@@ -13,7 +13,11 @@ mod handler;
 mod http_request;
 mod http_result;
 pub mod registry;
+#[cfg(feature = "server")]
+mod server;
 
 pub use handler::Handler;
 pub use http_request::HttpRequest;
 pub use http_result::HttpResult;
+#[cfg(feature = "server")]
+pub use server::{CutawayServer, CutawayServerError};
