@@ -16,6 +16,8 @@ const nodeTextX = 18;
 const nodeTitleFont = "750 15px Inter, ui-sans-serif, system-ui, sans-serif";
 const nodeMetaFont = "650 13px Inter, ui-sans-serif, system-ui, sans-serif";
 const nodeConfigFont = "750 11px Inter, ui-sans-serif, system-ui, sans-serif";
+const edgeLabelFont = "650 13px Inter, ui-sans-serif, system-ui, sans-serif";
+const edgeLabelPaddingX = 44;
 
 const componentStatusLabels = {
   healthy: "Healthy",
@@ -85,7 +87,7 @@ function layoutComponents(
   const columnById = assignColumns(components, dependencies);
   const rowById = assignRows(components, columnById);
   const widthById = measureNodeWidths(components);
-  const xByColumn = assignColumnPositions(components, columnById, widthById);
+  const xByColumn = assignColumnPositions(components, dependencies, columnById, widthById);
 
   return components
     .map((component) => {
@@ -189,10 +191,12 @@ function measureNodeWidths(components: InventoryComponent[]): Map<string, number
 
 function assignColumnPositions(
   components: InventoryComponent[],
+  dependencies: InventoryDependency[],
   columnById: Map<string, number>,
   widthById: Map<string, number>,
 ): Map<number, number> {
   const widthByColumn = new Map<number, number>();
+  const gapAfterColumn = measureEdgeGaps(dependencies, columnById);
 
   for (const component of components) {
     const column = columnById.get(component.id) ?? 0;
@@ -208,10 +212,39 @@ function assignColumnPositions(
 
   for (let column = 0; column <= maxColumn; column += 1) {
     xByColumn.set(column, x);
-    x += (widthByColumn.get(column) ?? minNodeWidth) + gridColumnGap;
+    x += (widthByColumn.get(column) ?? minNodeWidth) + (gapAfterColumn.get(column) ?? gridColumnGap);
   }
 
   return xByColumn;
+}
+
+function measureEdgeGaps(
+  dependencies: InventoryDependency[],
+  columnById: Map<string, number>,
+): Map<number, number> {
+  const measureText = createTextMeasurer();
+  const gapAfterColumn = new Map<number, number>();
+
+  for (const dependency of dependencies) {
+    const sourceColumn = columnById.get(dependency.from);
+    const targetColumn = columnById.get(dependency.to);
+
+    if (sourceColumn === undefined || targetColumn === undefined) {
+      continue;
+    }
+
+    if (targetColumn !== sourceColumn + 1) {
+      continue;
+    }
+
+    const label = dependency.label ?? "depends on";
+    const requiredGap = Math.ceil(measureText(label, edgeLabelFont) + edgeLabelPaddingX);
+    const currentGap = gapAfterColumn.get(sourceColumn) ?? gridColumnGap;
+
+    gapAfterColumn.set(sourceColumn, Math.max(currentGap, requiredGap));
+  }
+
+  return gapAfterColumn;
 }
 
 function resolveGraphEdges(
