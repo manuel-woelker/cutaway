@@ -85,12 +85,9 @@ export function ComponentGraph(props: ComponentGraphProps) {
               <text class="node-title" x="42" y="29">
                 {component.name}
               </text>
-              <text class="node-meta" x="18" y="55">
-                {statusLabels[component.status]}
-              </text>
               <For each={nodeKeyConfiguration(component)}>
                 {(configuration, index) => (
-                  <text class="node-config" x="18" y={75 + index() * 15}>
+                  <text class="node-config" x="18" y={55 + index() * 15}>
                     {configuration.label}
                   </text>
                 )}

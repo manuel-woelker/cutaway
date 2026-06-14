@@ -210,12 +210,6 @@ marker path {
   font-weight: 750;
 }
 
-.node-meta {
-  fill: #536273;
-  font-size: 13px;
-  font-weight: 650;
-}
-
 .node-config {
   fill: #2d3b4d;
   font-size: 11px;

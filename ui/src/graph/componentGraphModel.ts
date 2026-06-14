@@ -14,17 +14,9 @@ const nodePaddingRight = 18;
 const nodeTitleX = 42;
 const nodeTextX = 18;
 const nodeTitleFont = "750 15px Inter, ui-sans-serif, system-ui, sans-serif";
-const nodeMetaFont = "650 13px Inter, ui-sans-serif, system-ui, sans-serif";
 const nodeConfigFont = "750 11px Inter, ui-sans-serif, system-ui, sans-serif";
 const edgeLabelFont = "650 13px Inter, ui-sans-serif, system-ui, sans-serif";
 const edgeLabelPaddingX = 44;
-
-const componentStatusLabels = {
-  healthy: "Healthy",
-  degraded: "Degraded",
-  busy: "Busy",
-  unknown: "Unknown",
-} satisfies Record<InventoryComponent["status"], string>;
 
 /** Component node with grid coordinates and SVG coordinates for rendering. */
 export type GraphNode = InventoryComponent & {
@@ -170,8 +162,6 @@ function measureNodeWidths(components: InventoryComponent[]): Map<string, number
 
   for (const component of components) {
     const titleWidth = nodeTitleX + measureText(component.name, nodeTitleFont) + nodePaddingRight;
-    const statusWidth =
-      nodeTextX + measureText(componentStatusLabels[component.status], nodeMetaFont) + nodePaddingRight;
     const configurationWidth = Math.max(
       0,
       ...nodeKeyConfiguration(component).map(
@@ -182,7 +172,7 @@ function measureNodeWidths(components: InventoryComponent[]): Map<string, number
 
     widthById.set(
       component.id,
-      Math.ceil(Math.max(minNodeWidth, titleWidth, statusWidth, configurationWidth)),
+      Math.ceil(Math.max(minNodeWidth, titleWidth, configurationWidth)),
     );
   }
 
