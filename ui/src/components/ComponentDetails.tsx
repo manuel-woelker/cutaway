@@ -1,15 +1,20 @@
-import { Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 
 import type { GraphNode } from "../graph/componentGraphModel";
 import { statusLabels } from "./statusLabels";
 
 type ComponentDetailsProps = {
   component: GraphNode;
-  generatedAt: string;
 };
 
 /** Detail panel for the currently selected component. */
 export function ComponentDetails(props: ComponentDetailsProps) {
+  const configurationEntries = createMemo(() =>
+    Object.entries(props.component.configuration ?? {}).sort(([left], [right]) =>
+      left.localeCompare(right),
+    ),
+  );
+
   return (
     <aside class="details-panel" aria-label="Selected component details">
       <div class="status-row">
@@ -38,11 +43,23 @@ export function ComponentDetails(props: ComponentDetailsProps) {
             </>
           )}
         </Show>
-        <div>
-          <dt>Updated</dt>
-          <dd>{props.generatedAt}</dd>
-        </div>
       </dl>
+
+      <Show when={configurationEntries().length > 0}>
+        <section class="configuration" aria-label="Component configuration">
+          <h3>Configuration</h3>
+          <dl>
+            <For each={configurationEntries()}>
+              {([key, value]) => (
+                <div>
+                  <dt>{key}</dt>
+                  <dd>{value}</dd>
+                </div>
+              )}
+            </For>
+          </dl>
+        </section>
+      </Show>
     </aside>
   );
 }

@@ -66,7 +66,7 @@ export function InventoryWorkspace(props: InventoryWorkspaceProps) {
       />
 
       <Show when={selectedComponent()}>
-        {(component) => <ComponentDetails component={component()} generatedAt={props.inventory.generatedAt} />}
+        {(component) => <ComponentDetails component={component()} />}
       </Show>
     </div>
   );

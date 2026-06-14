@@ -106,6 +106,9 @@ impl Cutaway {
             component.add_tag("cutaway");
             component.add_tag("runtime");
             component.set_level(0);
+            component.set_configuration("version", env!("CARGO_PKG_VERSION"));
+            component.set_configuration("registry", "implicit");
+            component.set_configuration("selfRegistration", "enabled");
         });
 
         self.register_component(|component| {
@@ -116,6 +119,9 @@ impl Cutaway {
             component.add_tag("cutaway");
             component.add_tag("registry");
             component.set_level(1);
+            component.set_configuration("storage", "in-memory");
+            component.set_configuration("sharing", "cloneable-handle");
+            component.set_configuration("synchronization", "rwlock");
         });
 
         self.register_dependency(|dependency| {
@@ -135,6 +141,9 @@ impl Cutaway {
                 component.add_tag("http");
                 component.set_level(1);
                 component.set_configuration("address", address.to_string());
+                component.set_configuration("bindAddress", address.ip().to_string());
+                component.set_configuration("port", address.port().to_string());
+                component.set_configuration("path", "/cutaway");
                 component.set_configuration("url", format!("http://{address}/cutaway"));
             });
 
@@ -268,16 +277,40 @@ mod tests {
     #[test]
     fn register_self_adds_cutaway_and_registry_components() {
         let runtime = init().register_self().start().unwrap();
-        let inventory = runtime.registry().component_inventory("test", false, false);
+        let inventory = runtime.registry().component_inventory("test", false, true);
         let component_ids: Vec<_> = inventory
             .components
             .iter()
             .map(|component| component.id.as_str())
             .collect();
+        let cutaway = inventory
+            .components
+            .iter()
+            .find(|component| component.id == "cutaway")
+            .expect("self inventory should include Cutaway");
+        let registry = inventory
+            .components
+            .iter()
+            .find(|component| component.id == "cutaway-registry")
+            .expect("self inventory should include the registry");
 
         assert!(component_ids.contains(&"cutaway"));
         assert!(component_ids.contains(&"cutaway-registry"));
         assert!(!component_ids.contains(&"cutaway-http-server"));
+        assert_eq!(
+            cutaway
+                .configuration
+                .as_ref()
+                .and_then(|configuration| configuration.get("registry")),
+            Some(&"implicit".to_string())
+        );
+        assert_eq!(
+            registry
+                .configuration
+                .as_ref()
+                .and_then(|configuration| configuration.get("storage")),
+            Some(&"in-memory".to_string())
+        );
         assert!(inventory.dependencies.iter().any(|dependency| {
             dependency.from == "cutaway" && dependency.to == "cutaway-registry"
         }));
@@ -345,6 +378,13 @@ mod tests {
                     .as_ref()
                     .and_then(|configuration| configuration.get("address")),
                 Some(&address.to_string())
+            );
+            assert_eq!(
+                server
+                    .configuration
+                    .as_ref()
+                    .and_then(|configuration| configuration.get("path")),
+                Some(&"/cutaway".to_string())
             );
             assert!(inventory.dependencies.iter().any(|dependency| {
                 dependency.from == "cutaway-http-server" && dependency.to == "cutaway-registry"

@@ -71,6 +71,11 @@ h2 {
   font-size: 1.45rem;
 }
 
+h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
 .summary-strip {
   display: flex;
   flex-wrap: wrap;
@@ -273,6 +278,63 @@ marker path {
   margin: 0;
   color: #18212f;
   font-weight: 800;
+}
+
+.configuration {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+  border-top: 1px solid #dfe5ec;
+  padding-top: 18px;
+}
+
+.configuration dl {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #e0e6ed;
+  border-radius: 6px;
+}
+
+.configuration div {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.2fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 10px;
+}
+
+.configuration div:nth-child(odd) {
+  background: #f8fafc;
+}
+
+.configuration div:nth-child(even) {
+  background: #ffffff;
+}
+
+.configuration dt {
+  color: #627086;
+  font-size: 0.76rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.configuration dd {
+  min-width: 0;
+  margin: 0;
+  color: #1d2a39;
+  font-size: 0.82rem;
+  font-weight: 750;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 420px) {
+  .configuration div {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
 }
 
 @media (max-width: 920px) {
