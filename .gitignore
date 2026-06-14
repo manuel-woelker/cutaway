@@ -1,4 +1,5 @@
 /target
+/crates/cutaway/ui/dist
 /ui/node_modules
 /ui/dist
 /ui/dist-single

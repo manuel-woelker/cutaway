@@ -58,7 +58,8 @@ export default defineConfig({
   build: {
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,
     cssCodeSplit: false,
-    outDir: "dist-single",
+    emptyOutDir: true,
+    outDir: "../crates/cutaway/ui/dist",
     rollupOptions: {
       output: {
         codeSplitting: false,

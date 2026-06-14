@@ -6,7 +6,7 @@ use crate::http_request::HttpRequest;
 use crate::http_result::HttpResult;
 use crate::registry::CutawayRegistry;
 
-const INDEX_HTML: &str = include_str!("../resources/index.html");
+const INDEX_HTML: &str = include_str!("../ui/dist/index.html");
 
 /// Handles Cutaway HTTP requests.
 #[derive(Clone, Default)]

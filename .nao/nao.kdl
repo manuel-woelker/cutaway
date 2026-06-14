@@ -1,5 +1,6 @@
 recipe "default" {
   task "build" description="Build the workspace" {
+    depends-on "ui-single"
     run shell="""
       cargo build \
         --workspace \
