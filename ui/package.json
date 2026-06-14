@@ -8,6 +8,9 @@
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build --config vite.singlefile.config.ts",
     "build:single": "tsc --noEmit && vite build --config vite.singlefile.config.ts",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
     "preview": "vite preview --host 0.0.0.0",
     "check": "tsc --noEmit"
   },
@@ -15,8 +18,13 @@
     "solid-js": "latest"
   },
   "devDependencies": {
+    "@solidjs/testing-library": "latest",
+    "@testing-library/jest-dom": "latest",
+    "@vitest/coverage-v8": "latest",
+    "jsdom": "latest",
     "typescript": "latest",
     "vite-plugin-solid": "latest",
-    "vite": "latest"
+    "vite": "latest",
+    "vitest": "latest"
   }
 }

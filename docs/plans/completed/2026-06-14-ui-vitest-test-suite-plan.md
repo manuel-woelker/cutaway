@@ -37,18 +37,18 @@ Prefer readable tests that assert behavior through public surfaces:
 
 # What implementation order should we follow?
 
-- [ ] Add Vitest and Solid testing dependencies to `ui/package.json`.
-- [ ] Add a `ui/vitest.config.ts` or equivalent configuration with a fast DOM test environment.
-- [ ] Add `test`, `test:watch`, and optional `test:coverage` scripts to `ui/package.json`.
-- [ ] Add reusable UI test fixtures/builders for component inventory data.
-- [ ] Add graph model tests for DAG column assignment, layout hints, measured node widths, key configuration labels, and edge-label gap sizing.
-- [ ] Add hash state tests for empty hashes, selected component encoding, decoding, and hash-change behavior assumptions.
-- [ ] Add API client tests that mock `fetch` for success, API error envelopes, missing data, and network/JSON failures where appropriate.
-- [ ] Add component tests for `ComponentDetails`, including compact configuration rows and absence of the removed `Updated` field.
-- [ ] Add component tests for `ComponentGraph`, including node title rendering, key configuration rendering, accessible labels, centered edge labels, and no visible health text labels.
-- [ ] Add `InventoryWorkspace` tests for initial selection, invalid hash fallback, and selection updates through hash changes.
-- [ ] Wire UI tests into the repository check flow, either by adding a `.nao` task dependency or extending the existing UI check path.
-- [ ] Run and document verification commands.
+- [x] Add Vitest and Solid testing dependencies to `ui/package.json`.
+- [x] Add a `ui/vitest.config.ts` or equivalent configuration with a fast DOM test environment.
+- [x] Add `test`, `test:watch`, and optional `test:coverage` scripts to `ui/package.json`.
+- [x] Add reusable UI test fixtures/builders for component inventory data.
+- [x] Add graph model tests for DAG column assignment, layout hints, measured node widths, key configuration labels, and edge-label gap sizing.
+- [x] Add hash state tests for empty hashes, selected component encoding, decoding, and hash-change behavior assumptions.
+- [x] Add API client tests that mock `fetch` for success, API error envelopes, missing data, and network/JSON failures where appropriate.
+- [x] Add component tests for `ComponentDetails`, including compact configuration rows and absence of the removed `Updated` field.
+- [x] Add component tests for `ComponentGraph`, including node title rendering, key configuration rendering, accessible labels, centered edge labels, and no visible health text labels.
+- [x] Add `InventoryWorkspace` tests for initial selection, invalid hash fallback, and selection updates through hash changes.
+- [x] Wire UI tests into the repository check flow, either by adding a `.nao` task dependency or extending the existing UI check path.
+- [x] Run and document verification commands.
 
 # How should text measurement be tested?
 
@@ -75,14 +75,14 @@ Recommended approach:
 
 Verification should include:
 
-- [ ] `cd ui && pnpm run test`
-- [ ] `cd ui && pnpm run check`
-- [ ] `cd ui && pnpm run build`
-- [ ] `nao check`
+- [x] `cd ui && pnpm run test`
+- [x] `cd ui && pnpm run check`
+- [x] `cd ui && pnpm run build`
+- [x] `nao check`
 
 If coverage is added:
 
-- [ ] `cd ui && pnpm run test:coverage`
+- [x] `cd ui && pnpm run test:coverage`
 
 # What assumptions are we making?
 
@@ -98,3 +98,10 @@ If coverage is added:
 - Component tests can become noisy if they assert implementation structure instead of behavior.
 - Hash-state tests can accidentally mutate global `window.location`; isolate and restore global state carefully.
 - API client tests should mock `fetch` directly and avoid relying on a running Rust server.
+
+# What was implemented?
+
+The UI now has a Vitest suite with jsdom, Solid Testing Library, shared inventory fixtures, graph layout tests, hash-state tests, API client tests, and component tests for details, graph rendering, and workspace selection behavior.
+The `.nao` check graph runs `pnpm run test` through a dedicated `ui-test` task.
+
+Coverage tooling was added through `@vitest/coverage-v8` and `pnpm run test:coverage`, but coverage thresholds are intentionally not enforced yet.

@@ -64,10 +64,18 @@ recipe "default" {
     """
   }
 
+  task "ui-test" description="Run the UI test suite" {
+    run shell="""
+      cd ui
+      pnpm run test
+    """
+  }
+
   task "check" description="Run all repository verification tasks" {
     depends-on "fmt"
     depends-on "clippy"
     depends-on "test"
+    depends-on "ui-test"
     run shell="""
       printf 'All repository verification tasks completed.\n'
     """
