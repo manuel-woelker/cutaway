@@ -5,10 +5,10 @@ use parking_lot::RwLock;
 
 use crate::component::Component;
 use crate::component_dependency::ComponentDependency;
+use crate::component_id::ComponentId;
 use crate::component_inventory::ComponentInventory;
 use crate::component_layout_hints::ComponentLayoutHints;
 use crate::component_metrics::ComponentMetrics;
-use crate::id_string::IdString;
 
 /// Shared registry for components discovered or declared by an embedding application.
 #[derive(Clone, Default)]
@@ -25,7 +25,7 @@ struct CutawayRegistryInner {
 /// Mutable component description used while registering a component.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct ComponentDescription {
-    id: Option<IdString>,
+    id: Option<ComponentId>,
     name: Option<String>,
     status: Option<String>,
     description: Option<String>,
@@ -38,7 +38,7 @@ pub struct ComponentDescription {
 
 impl ComponentDescription {
     /// Sets the stable component identifier.
-    pub fn set_id(&mut self, id: impl Into<IdString>) {
+    pub fn set_id(&mut self, id: impl Into<ComponentId>) {
         self.id = Some(id.into());
     }
 
@@ -94,19 +94,19 @@ impl ComponentDescription {
 /// Mutable dependency description used while registering a dependency edge.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct DependencyDescription {
-    from: Option<IdString>,
-    to: Option<IdString>,
+    from: Option<ComponentId>,
+    to: Option<ComponentId>,
     label: Option<String>,
 }
 
 impl DependencyDescription {
     /// Sets the source component ID.
-    pub fn set_from(&mut self, from: impl Into<IdString>) {
+    pub fn set_from(&mut self, from: impl Into<ComponentId>) {
         self.from = Some(from.into());
     }
 
     /// Sets the target component ID.
-    pub fn set_to(&mut self, to: impl Into<IdString>) {
+    pub fn set_to(&mut self, to: impl Into<ComponentId>) {
         self.to = Some(to.into());
     }
 
