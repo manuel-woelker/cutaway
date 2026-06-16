@@ -4,13 +4,14 @@ use serde::Serialize;
 
 use crate::component_layout_hints::ComponentLayoutHints;
 use crate::component_metrics::ComponentMetrics;
+use crate::id_string::IdString;
 
 /// Component entry returned in the inventory graph.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Component {
     /// Stable component identifier within the inventory.
-    pub id: String,
+    pub id: IdString,
 
     /// Human-readable component name.
     pub name: String,

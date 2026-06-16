@@ -194,7 +194,12 @@ fn register_component(cutaway: &cutaway::Cutaway, dummy: DummyComponent) {
     });
 }
 
-fn register_dependency(cutaway: &cutaway::Cutaway, from: &str, to: &str, label: &str) {
+fn register_dependency(
+    cutaway: &cutaway::Cutaway,
+    from: &'static str,
+    to: &'static str,
+    label: &str,
+) {
     cutaway.register_dependency(|dependency| {
         dependency.set_from(from);
         dependency.set_to(to);

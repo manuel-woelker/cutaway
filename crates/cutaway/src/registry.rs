@@ -8,6 +8,7 @@ use crate::component_dependency::ComponentDependency;
 use crate::component_inventory::ComponentInventory;
 use crate::component_layout_hints::ComponentLayoutHints;
 use crate::component_metrics::ComponentMetrics;
+use crate::id_string::IdString;
 
 /// Shared registry for components discovered or declared by an embedding application.
 #[derive(Clone, Default)]
@@ -24,7 +25,7 @@ struct CutawayRegistryInner {
 /// Mutable component description used while registering a component.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct ComponentDescription {
-    id: Option<String>,
+    id: Option<IdString>,
     name: Option<String>,
     status: Option<String>,
     description: Option<String>,
@@ -37,7 +38,7 @@ pub struct ComponentDescription {
 
 impl ComponentDescription {
     /// Sets the stable component identifier.
-    pub fn set_id(&mut self, id: impl Into<String>) {
+    pub fn set_id(&mut self, id: impl Into<IdString>) {
         self.id = Some(id.into());
     }
 
@@ -93,19 +94,19 @@ impl ComponentDescription {
 /// Mutable dependency description used while registering a dependency edge.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct DependencyDescription {
-    from: Option<String>,
-    to: Option<String>,
+    from: Option<IdString>,
+    to: Option<IdString>,
     label: Option<String>,
 }
 
 impl DependencyDescription {
     /// Sets the source component ID.
-    pub fn set_from(&mut self, from: impl Into<String>) {
+    pub fn set_from(&mut self, from: impl Into<IdString>) {
         self.from = Some(from.into());
     }
 
     /// Sets the target component ID.
-    pub fn set_to(&mut self, to: impl Into<String>) {
+    pub fn set_to(&mut self, to: impl Into<IdString>) {
         self.to = Some(to.into());
     }
 
@@ -175,7 +176,7 @@ impl ComponentDescription {
             id: self
                 .id
                 .clone()
-                .unwrap_or_else(|| format!("component-{index}")),
+                .unwrap_or_else(|| format!("component-{index}").into()),
             name: self
                 .name
                 .clone()
