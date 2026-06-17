@@ -1,7 +1,7 @@
 use crate::registry::{ComponentDescription, CutawayRegistry, DependencyDescription};
 
 #[cfg(feature = "server")]
-use crate::{CutawayServer, CutawayServerError, Handler};
+use crate::{CutawayServer, CutawayServerError, CutawayServerRequestMetrics, Handler};
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex as StdMutex};
@@ -64,7 +64,10 @@ impl CutawayBuilder {
         #[cfg(feature = "server")]
         let http_server = self
             .http_port
-            .map(|port| start_http_server(registry.clone(), port))
+            .map(|port| {
+                let request_metrics = CutawayServerRequestMetrics::default();
+                start_http_server(registry.clone(), port, request_metrics)
+            })
             .transpose()?;
 
         let cutaway = Cutaway {
@@ -168,7 +171,7 @@ impl Cutaway {
 
         #[cfg(feature = "server")]
         if let Some(address) = self.http_server_address() {
-            self.register_component(|component| {
+            let request_count = self.register_component(|component| {
                 component.set_id("cutaway-http-server");
                 component.set_name("Cutaway HTTP Server");
                 component.set_status("healthy");
@@ -177,7 +180,17 @@ impl Cutaway {
                 component.add_tag("http");
                 component.set_level(1);
                 component.set_key_configuration("url", format!("http://{address}/cutaway"));
+                component.register_metric(|metric| {
+                    metric.set_id("cutaway-http-server.requests.total");
+                    metric.set_label("Total requests");
+                    metric.set_description("Total HTTP requests handled by the Cutaway server.");
+                    metric.set_unit("requests");
+                })
             });
+
+            if let Some(http_server) = self.http_server.as_ref() {
+                http_server.set_request_count_metric(request_count);
+            }
 
             self.register_dependency(|dependency| {
                 dependency.set_from("cutaway");
@@ -234,6 +247,7 @@ struct CutawayPeriodicTask {
 #[cfg(feature = "server")]
 struct CutawayHttpServer {
     address: Option<SocketAddr>,
+    request_metrics: CutawayServerRequestMetrics,
     thread: JoinHandle<Result<(), CutawayServerError>>,
 }
 
@@ -241,6 +255,10 @@ struct CutawayHttpServer {
 impl CutawayHttpServer {
     fn address(&self) -> Option<SocketAddr> {
         self.address
+    }
+
+    fn set_request_count_metric(&self, handle: crate::MetricHandle) {
+        self.request_metrics.set_handle(handle);
     }
 
     fn join(self) -> Result<(), CutawayInitError> {
@@ -282,14 +300,24 @@ impl std::error::Error for CutawayInitError {}
 fn start_http_server(
     registry: CutawayRegistry,
     port: u16,
+    request_metrics: CutawayServerRequestMetrics,
 ) -> Result<CutawayHttpServer, CutawayInitError> {
     let address = format!("127.0.0.1:{port}");
-    let server = CutawayServer::bind(address, Handler::with_registry(registry))
-        .map_err(CutawayInitError::HttpServer)?;
+    let server = CutawayServer::bind_with_request_metrics(
+        address,
+        Handler::with_registry(registry.clone()),
+        registry,
+        request_metrics.clone(),
+    )
+    .map_err(CutawayInitError::HttpServer)?;
     let address = server.local_addr();
     let thread = thread::spawn(move || server.run());
 
-    Ok(CutawayHttpServer { address, thread })
+    Ok(CutawayHttpServer {
+        address,
+        request_metrics,
+        thread,
+    })
 }
 
 #[cfg(test)]
@@ -477,7 +505,7 @@ mod tests {
             let address = runtime
                 .http_server_address()
                 .expect("HTTP server should have a socket address");
-            let inventory = runtime.registry().component_inventory("test", false, true);
+            let inventory = runtime.registry().component_inventory("test", true, true);
             let server = inventory
                 .components
                 .iter()
@@ -501,6 +529,38 @@ mod tests {
             assert!(inventory.dependencies.iter().any(|dependency| {
                 dependency.from == "cutaway-http-server" && dependency.to == "cutaway-registry"
             }));
+            assert_eq!(
+                server
+                    .metrics
+                    .as_ref()
+                    .and_then(|metrics| metrics.first())
+                    .map(|metric| metric.id.as_str()),
+                Some("cutaway-http-server.requests.total")
+            );
+        }
+
+        #[test]
+        fn http_server_tracks_total_requests() {
+            let runtime = init().register_self().with_http_server(0).start().unwrap();
+            let address = runtime
+                .http_server_address()
+                .expect("HTTP server should have a socket address");
+            let metric_request =
+                r#"{"type":"getMetricValues","metricIds":["cutaway-http-server.requests.total"]}"#;
+
+            send_raw_request(address, "GET /cutaway HTTP/1.1\r\nhost: localhost\r\n\r\n");
+            let response = send_raw_request(
+                address,
+                &format!(
+                    "POST /cutaway HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n{}",
+                    metric_request.len(),
+                    metric_request
+                ),
+            );
+
+            assert!(response.starts_with("HTTP/1.1 200 OK"));
+            assert!(response.contains(r#""metricId":"cutaway-http-server.requests.total""#));
+            assert!(response.contains(r#""value":2.0"#));
         }
 
         fn send_raw_request(address: std::net::SocketAddr, raw_request: &str) -> String {

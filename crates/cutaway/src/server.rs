@@ -1,14 +1,25 @@
 use std::fmt::{Display, Formatter};
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use parking_lot::Mutex;
 use tiny_http::{Header, Request, Response, Server};
 
-use crate::{Handler, HttpRequest, HttpResult};
+use crate::registry::CutawayRegistry;
+use crate::{Handler, HttpRequest, HttpResult, MetricHandle};
 
 /// Simple HTTP server backed by a Cutaway handler.
 pub struct CutawayServer {
     handler: Handler,
     server: Server,
+    request_metrics: Option<RequestMetrics>,
+}
+
+/// Shared handle slot used by the built-in server to publish request metrics.
+#[derive(Clone, Default)]
+pub struct CutawayServerRequestMetrics {
+    handle: Arc<Mutex<Option<MetricHandle>>>,
 }
 
 /// Errors returned by the built-in Cutaway HTTP server.
@@ -48,13 +59,38 @@ impl CutawayServer {
         let server = Server::http(address.as_ref())
             .map_err(|error| CutawayServerError::Bind(error.to_string()))?;
 
-        Ok(Self { handler, server })
+        Ok(Self {
+            handler,
+            server,
+            request_metrics: None,
+        })
+    }
+
+    /// Binds a Cutaway server and updates a request counter metric when configured.
+    pub(crate) fn bind_with_request_metrics(
+        address: impl AsRef<str>,
+        handler: Handler,
+        registry: CutawayRegistry,
+        request_metrics: CutawayServerRequestMetrics,
+    ) -> Result<Self, CutawayServerError> {
+        let server = Server::http(address.as_ref())
+            .map_err(|error| CutawayServerError::Bind(error.to_string()))?;
+
+        Ok(Self {
+            handler,
+            server,
+            request_metrics: Some(RequestMetrics {
+                registry,
+                handle: request_metrics.handle,
+                total_requests: Arc::new(AtomicU64::new(0)),
+            }),
+        })
     }
 
     /// Runs the server forever on the current thread.
     pub fn run(self) -> Result<(), CutawayServerError> {
         for request in self.server.incoming_requests() {
-            serve_request(&self.handler, request)?;
+            serve_request(&self.handler, self.request_metrics.as_ref(), request)?;
         }
 
         Ok(())
@@ -75,12 +111,45 @@ impl CutawayServer {
             return Ok(false);
         };
 
-        serve_request(&self.handler, request)?;
+        serve_request(&self.handler, self.request_metrics.as_ref(), request)?;
         Ok(true)
     }
 }
 
-fn serve_request(handler: &Handler, mut request: Request) -> Result<(), CutawayServerError> {
+impl CutawayServerRequestMetrics {
+    pub(crate) fn set_handle(&self, handle: MetricHandle) {
+        *self.handle.lock() = Some(handle);
+    }
+}
+
+struct RequestMetrics {
+    registry: CutawayRegistry,
+    handle: Arc<Mutex<Option<MetricHandle>>>,
+    total_requests: Arc<AtomicU64>,
+}
+
+impl RequestMetrics {
+    fn track_request(&self) {
+        let total_requests = self.total_requests.fetch_add(1, Ordering::Relaxed) + 1;
+        let handle = self.handle.lock().clone();
+
+        if let Some(handle) = handle {
+            self.registry
+                .update_metrics()
+                .set(&handle, total_requests as f64);
+        }
+    }
+}
+
+fn serve_request(
+    handler: &Handler,
+    request_metrics: Option<&RequestMetrics>,
+    mut request: Request,
+) -> Result<(), CutawayServerError> {
+    if let Some(request_metrics) = request_metrics {
+        request_metrics.track_request();
+    }
+
     let method = request.method().as_str().to_string();
     let mut body = String::new();
 

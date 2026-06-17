@@ -36,4 +36,4 @@ pub use metric_id::MetricId;
 pub use metric_snapshot::{MetricSample, MetricSnapshot};
 pub use metric_value_store::MetricsUpdate;
 #[cfg(feature = "server")]
-pub use server::{CutawayServer, CutawayServerError};
+pub use server::{CutawayServer, CutawayServerError, CutawayServerRequestMetrics};
