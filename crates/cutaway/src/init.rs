@@ -169,6 +169,32 @@ impl Cutaway {
             dependency.set_label("stores inventory");
         });
 
+        let dropped_metric_events = self.register_component(|component| {
+            component.set_id("cutaway-metrics");
+            component.set_name("Cutaway Metrics");
+            component.set_status("healthy");
+            component.set_description("Tracks Cutaway's own metric collection pipeline.");
+            component.add_tag("cutaway");
+            component.add_tag("metrics");
+            component.set_level(1);
+            component.register_metric(|metric| {
+                metric.set_id("cutaway-metrics.events.dropped");
+                metric.set_label("Dropped metric events");
+                metric.set_description(
+                    "Metric update batches dropped because the update queue was full.",
+                );
+                metric.set_unit("events");
+            })
+        });
+        self.registry
+            .set_dropped_metric_events_metric(dropped_metric_events);
+
+        self.register_dependency(|dependency| {
+            dependency.set_from("cutaway");
+            dependency.set_to("cutaway-metrics");
+            dependency.set_label("tracks metrics");
+        });
+
         #[cfg(feature = "server")]
         if let Some(address) = self.http_server_address() {
             let request_count = self.register_component(|component| {
@@ -361,7 +387,7 @@ mod tests {
     #[test]
     fn register_self_adds_cutaway_and_registry_components() {
         let runtime = init().register_self().start().unwrap();
-        let inventory = runtime.registry().component_inventory("test", false, true);
+        let inventory = runtime.registry().component_inventory("test", true, true);
         let component_ids: Vec<_> = inventory
             .components
             .iter()
@@ -375,6 +401,7 @@ mod tests {
 
         assert!(component_ids.contains(&"cutaway"));
         assert!(component_ids.contains(&"cutaway-registry"));
+        assert!(component_ids.contains(&"cutaway-metrics"));
         assert!(!component_ids.contains(&"cutaway-http-server"));
         assert_eq!(
             cutaway
@@ -393,6 +420,22 @@ mod tests {
         assert!(inventory.dependencies.iter().any(|dependency| {
             dependency.from == "cutaway" && dependency.to == "cutaway-registry"
         }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.from == "cutaway" && dependency.to == "cutaway-metrics"
+        }));
+        let metrics = inventory
+            .components
+            .iter()
+            .find(|component| component.id == "cutaway-metrics")
+            .expect("self inventory should include Cutaway metrics");
+        assert_eq!(
+            metrics
+                .metrics
+                .as_ref()
+                .and_then(|metrics| metrics.first())
+                .map(|metric| metric.id.as_str()),
+            Some("cutaway-metrics.events.dropped")
+        );
     }
 
     #[test]
@@ -549,18 +592,30 @@ mod tests {
                 r#"{"type":"getMetricValues","metricIds":["cutaway-http-server.requests.total"]}"#;
 
             send_raw_request(address, "GET /cutaway HTTP/1.1\r\nhost: localhost\r\n\r\n");
-            let response = send_raw_request(
-                address,
-                &format!(
-                    "POST /cutaway HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n{}",
-                    metric_request.len(),
-                    metric_request
-                ),
-            );
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
 
-            assert!(response.starts_with("HTTP/1.1 200 OK"));
-            assert!(response.contains(r#""metricId":"cutaway-http-server.requests.total""#));
-            assert!(response.contains(r#""value":2.0"#));
+            loop {
+                let response = send_raw_request(
+                    address,
+                    &format!(
+                        "POST /cutaway HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n{}",
+                        metric_request.len(),
+                        metric_request
+                    ),
+                );
+
+                assert!(response.starts_with("HTTP/1.1 200 OK"));
+
+                if request_count_metric_value(&response).is_some_and(|value| value >= 2.0) {
+                    break;
+                }
+
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "HTTP server request metric was not updated before timeout"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
         }
 
         fn send_raw_request(address: std::net::SocketAddr, raw_request: &str) -> String {
@@ -571,6 +626,19 @@ mod tests {
             let mut response = String::new();
             stream.read_to_string(&mut response).unwrap();
             response
+        }
+
+        fn request_count_metric_value(response: &str) -> Option<f64> {
+            let body = response.split("\r\n\r\n").nth(1)?;
+            let body: serde_json::Value = serde_json::from_str(body).ok()?;
+
+            body["data"]["values"]
+                .as_array()?
+                .iter()
+                .find(|value| {
+                    value["metricId"].as_str() == Some("cutaway-http-server.requests.total")
+                })
+                .and_then(|value| value["value"].as_f64())
         }
     }
 }

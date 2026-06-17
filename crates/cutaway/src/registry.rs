@@ -228,6 +228,11 @@ impl CutawayRegistry {
         self.metrics.update()
     }
 
+    /// Marks a metric handle as maintained by Cutaway's metric update worker.
+    pub(crate) fn set_dropped_metric_events_metric(&self, handle: MetricHandle) {
+        self.metrics.set_dropped_metric_events_metric(handle);
+    }
+
     /// Creates a serializable snapshot of current metric values.
     pub fn metric_snapshot(
         &self,

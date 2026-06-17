@@ -166,6 +166,8 @@ The service returns cached current values that were last written through Cutaway
 The request does not execute metric collection logic synchronously.
 Metric updates are applied by a background worker, so reads are eventually consistent.
 Immediately reading metric values after dropping a metrics update guard may return the previous value until the worker has drained the queued update.
+The metric update queue is bounded.
+If the queue is full, Cutaway drops the queued update batch and reports that through the `cutaway-metrics.events.dropped` metric on the `cutaway-metrics` component.
 
 ```json
 {

@@ -1,20 +1,23 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread::{self, JoinHandle};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use parking_lot::{Mutex, RwLock};
 
 use crate::{ComponentId, MetricHandle, MetricId, MetricSample, MetricSnapshot};
 
 static NEXT_STORE_ID: AtomicU64 = AtomicU64::new(1);
+const METRIC_UPDATE_QUEUE_CAPACITY: usize = 1024;
+const DROPPED_METRIC_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 pub(crate) struct MetricValueStore {
     store_id: u64,
     inner: Arc<RwLock<Vec<MetricValueSlot>>>,
     worker: Arc<MetricValueWorker>,
+    dropped_events: Arc<AtomicU64>,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -40,21 +43,45 @@ impl Default for MetricValueStore {
 
 impl MetricValueStore {
     fn new(now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        Self::with_capacity(now, METRIC_UPDATE_QUEUE_CAPACITY)
+    }
+
+    fn with_capacity(
+        now: impl Fn() -> u64 + Send + Sync + 'static,
+        metric_update_queue_capacity: usize,
+    ) -> Self {
         let store_id = NEXT_STORE_ID.fetch_add(1, Ordering::Relaxed);
         let inner = Arc::new(RwLock::new(Vec::new()));
-        let worker = Arc::new(MetricValueWorker::start(store_id, Arc::clone(&inner)));
+        let dropped_events = Arc::new(AtomicU64::new(0));
+        let now: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(now);
+        let worker = Arc::new(MetricValueWorker::start(
+            store_id,
+            Arc::clone(&inner),
+            Arc::clone(&dropped_events),
+            Arc::clone(&now),
+            metric_update_queue_capacity,
+        ));
 
         Self {
             store_id,
             inner,
             worker,
-            now: Arc::new(now),
+            dropped_events,
+            now,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn with_clock(now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
         Self::new(now)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_clock_and_capacity(
+        now: impl Fn() -> u64 + Send + Sync + 'static,
+        metric_update_queue_capacity: usize,
+    ) -> Self {
+        Self::with_capacity(now, metric_update_queue_capacity)
     }
 
     pub(crate) fn allocate(&self) -> MetricHandle {
@@ -66,10 +93,20 @@ impl MetricValueStore {
         MetricHandle::new(self.store_id, index)
     }
 
+    pub(crate) fn set_dropped_metric_events_metric(&self, handle: MetricHandle) {
+        self.worker.set_dropped_events_metric(handle);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dropped_metric_events(&self) -> u64 {
+        self.dropped_events.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn update(&self) -> MetricsUpdate {
         MetricsUpdate {
             store_id: self.store_id,
             updates: self.worker.sender(),
+            dropped_events: Arc::clone(&self.dropped_events),
             now: Arc::clone(&self.now),
             operations: Vec::new(),
         }
@@ -103,27 +140,62 @@ impl MetricValueStore {
 }
 
 struct MetricValueWorker {
-    updates: Mutex<Option<Sender<MetricValueEvent>>>,
+    updates: Mutex<Option<SyncSender<MetricValueEvent>>>,
+    dropped_events_metric: Arc<Mutex<Option<MetricHandle>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl MetricValueWorker {
-    fn start(store_id: u64, inner: Arc<RwLock<Vec<MetricValueSlot>>>) -> Self {
-        let (updates, pending_updates) = channel();
+    fn start(
+        store_id: u64,
+        inner: Arc<RwLock<Vec<MetricValueSlot>>>,
+        dropped_events: Arc<AtomicU64>,
+        now: Arc<dyn Fn() -> u64 + Send + Sync>,
+        metric_update_queue_capacity: usize,
+    ) -> Self {
+        let dropped_events_metric = Arc::new(Mutex::new(None));
+        let worker_dropped_events_metric = Arc::clone(&dropped_events_metric);
+        let (updates, pending_updates) = sync_channel(metric_update_queue_capacity);
         let thread = thread::spawn(move || {
-            while let Ok(event) = pending_updates.recv() {
-                apply_metric_value_event(store_id, &inner, event);
+            loop {
+                match pending_updates.recv_timeout(DROPPED_METRIC_REFRESH_INTERVAL) {
+                    Ok(event) => {
+                        apply_metric_value_event(store_id, &inner, event);
+                        update_dropped_events_metric(
+                            store_id,
+                            &inner,
+                            &worker_dropped_events_metric,
+                            dropped_events.load(Ordering::Relaxed),
+                            (now)(),
+                        );
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        update_dropped_events_metric(
+                            store_id,
+                            &inner,
+                            &worker_dropped_events_metric,
+                            dropped_events.load(Ordering::Relaxed),
+                            (now)(),
+                        );
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
             }
         });
 
         Self {
             updates: Mutex::new(Some(updates)),
+            dropped_events_metric,
             thread: Mutex::new(Some(thread)),
         }
     }
 
-    fn sender(&self) -> Option<Sender<MetricValueEvent>> {
+    fn sender(&self) -> Option<SyncSender<MetricValueEvent>> {
         self.updates.lock().clone()
+    }
+
+    fn set_dropped_events_metric(&self, handle: MetricHandle) {
+        *self.dropped_events_metric.lock() = Some(handle);
     }
 }
 
@@ -166,11 +238,36 @@ fn apply_metric_value_event(
     }
 }
 
+fn update_dropped_events_metric(
+    store_id: u64,
+    inner: &RwLock<Vec<MetricValueSlot>>,
+    dropped_events_metric: &Mutex<Option<MetricHandle>>,
+    dropped_events: u64,
+    updated_at: u64,
+) {
+    let Some(handle) = dropped_events_metric.lock().clone() else {
+        return;
+    };
+
+    if handle.store_id != store_id {
+        return;
+    }
+
+    let mut slots = inner.write();
+    let Some(slot) = slots.get_mut(handle.index) else {
+        return;
+    };
+
+    slot.value = Some(dropped_events as f64);
+    slot.updated_at = Some(updated_at);
+}
+
 /// Short-lived guard for batching metric value updates.
 #[must_use = "dropping the metrics update guard immediately performs no updates"]
 pub struct MetricsUpdate {
     store_id: u64,
-    updates: Option<Sender<MetricValueEvent>>,
+    updates: Option<SyncSender<MetricValueEvent>>,
+    dropped_events: Arc<AtomicU64>,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
     operations: Vec<MetricValueOperation>,
 }
@@ -215,7 +312,13 @@ impl Drop for MetricsUpdate {
         };
 
         if let Some(updates) = self.updates.as_ref() {
-            let _ = updates.send(event);
+            match updates.try_send(event) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    self.dropped_events.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(TrySendError::Disconnected(_)) => {}
+            }
         }
     }
 }
@@ -342,6 +445,47 @@ mod tests {
         }]);
 
         assert!(snapshot.values.is_empty());
+    }
+
+    #[test]
+    fn counts_metric_update_events_dropped_by_full_queue() {
+        let store = MetricValueStore::with_clock_and_capacity(|| 1000, 0);
+        let handle = store.allocate();
+
+        for value in 0..1000 {
+            store.update().set(&handle, value as f64);
+        }
+
+        assert!(
+            store.dropped_metric_events() > 0,
+            "expected at least one metric event to be dropped"
+        );
+    }
+
+    #[test]
+    fn worker_updates_dropped_metric_events_without_the_channel() {
+        let store = MetricValueStore::with_clock_and_capacity(|| 1000, 0);
+        let metric = MetricValueRef {
+            metric_id: MetricId::from("cutaway-metrics.events.dropped"),
+            component_id: ComponentId::from("cutaway-metrics"),
+            handle: store.allocate(),
+        };
+        let regular_metric = store.allocate();
+        store.set_dropped_metric_events_metric(metric.handle.clone());
+
+        for value in 0..1000 {
+            store.update().set(&regular_metric, value as f64);
+        }
+
+        let snapshot = wait_for_snapshot(&store, &[metric], |snapshot| {
+            snapshot
+                .values
+                .first()
+                .is_some_and(|sample| sample.value > 0.0)
+        });
+
+        assert!(snapshot.values[0].value > 0.0);
+        assert_eq!(snapshot.values[0].updated_at, 1000);
     }
 
     fn wait_for_snapshot(
