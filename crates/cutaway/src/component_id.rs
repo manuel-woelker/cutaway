@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::id_string::IdString;
 
@@ -49,6 +49,15 @@ impl From<IdString> for ComponentId {
 impl From<ksuid::Ksuid> for ComponentId {
     fn from(value: ksuid::Ksuid) -> Self {
         Self(IdString::from(value))
+    }
+}
+
+impl<'de> Deserialize<'de> for ComponentId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        String::deserialize(deserializer).map(Self::from)
     }
 }
 
@@ -103,6 +112,13 @@ mod tests {
         let id = ComponentId::from("api-gateway");
 
         assert_eq!(serde_json::to_string(&id).unwrap(), r#""api-gateway""#);
+    }
+
+    #[test]
+    fn deserializes_from_a_json_string() {
+        let id: ComponentId = serde_json::from_str(r#""api-gateway""#).unwrap();
+
+        assert_eq!(id, "api-gateway");
     }
 
     #[test]

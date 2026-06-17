@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::component_id::ComponentId;
 use crate::component_layout_hints::ComponentLayoutHints;
-use crate::component_metrics::ComponentMetrics;
+use crate::metric_definition::MetricDefinition;
 
 /// Component entry returned in the inventory graph.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -31,9 +31,9 @@ pub struct Component {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_hints: Option<ComponentLayoutHints>,
 
-    /// Lightweight runtime metrics, when requested and available.
+    /// Metric definitions, when requested and available.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub metrics: Option<ComponentMetrics>,
+    pub metrics: Option<Vec<MetricDefinition>>,
 
     /// Non-secret configuration summary, when requested and available.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -2,6 +2,7 @@ use crate::api_error::ApiError;
 use crate::api_request::ApiRequest;
 use crate::api_response::ApiResponse;
 use crate::get_component_inventory_request::GetComponentInventoryRequest;
+use crate::get_metric_values_request::GetMetricValuesRequest;
 use crate::http_request::HttpRequest;
 use crate::http_result::HttpResult;
 use crate::registry::CutawayRegistry;
@@ -51,6 +52,7 @@ impl Handler {
             ApiRequest::GetComponentInventory(request) => {
                 self.handle_get_component_inventory(request)
             }
+            ApiRequest::GetMetricValues(request) => self.handle_get_metric_values(request),
         }
     }
 
@@ -62,6 +64,14 @@ impl Handler {
         );
 
         self.serialize_response(ApiResponse::success(inventory))
+    }
+
+    fn handle_get_metric_values(&self, request: GetMetricValuesRequest) -> HttpResult {
+        let snapshot = self
+            .registry
+            .metric_snapshot(&request.component_ids, &request.metric_ids);
+
+        self.serialize_response(ApiResponse::success(snapshot))
     }
 
     fn serialize_error(&self, error: ApiError) -> HttpResult {
@@ -114,6 +124,10 @@ mod tests {
         assert_eq!(body["data"]["environment"], "staging");
         assert_eq!(body["data"]["components"][0]["id"], "api-gateway");
         assert_eq!(
+            body["data"]["components"][0]["metrics"][0]["id"],
+            "api-gateway.latency"
+        );
+        assert_eq!(
             body["data"]["dependencies"][0],
             json!({
                 "from": "api-gateway",
@@ -121,6 +135,25 @@ mod tests {
                 "label": "queries"
             })
         );
+    }
+
+    #[test]
+    fn returns_current_metric_values() {
+        let handler = Handler::with_registry(sample_registry());
+
+        let result = handler.handle(HttpRequest {
+            method: "POST",
+            body: r#"{"type":"getMetricValues","componentIds":["api-gateway"]}"#,
+        });
+
+        let body: serde_json::Value = serde_json::from_str(&result.body).unwrap();
+
+        assert_eq!(body["error"], serde_json::Value::Null);
+        assert_eq!(body["data"]["values"].as_array().unwrap().len(), 1);
+        assert_eq!(body["data"]["values"][0]["metricId"], "api-gateway.latency");
+        assert_eq!(body["data"]["values"][0]["componentId"], "api-gateway");
+        assert_eq!(body["data"]["values"][0]["value"], 18.0);
+        assert!(body["data"]["values"][0]["updatedAt"].as_u64().is_some());
     }
 
     #[test]
@@ -197,7 +230,7 @@ mod tests {
     fn sample_registry() -> CutawayRegistry {
         let registry = CutawayRegistry::default();
 
-        registry.register_component(|component| {
+        let api_latency = registry.register_component(|component| {
             component.set_id("api-gateway");
             component.set_name("API Gateway");
             component.set_status("healthy");
@@ -206,12 +239,19 @@ mod tests {
             );
             component.add_tag("edge");
             component.add_tag("http");
-            component.set_metrics(18, 1850, 0.03);
+            let latency = component.register_metric(|metric| {
+                metric.set_id("api-gateway.latency");
+                metric.set_label("Latency");
+                metric.set_description("Representative request latency.");
+                metric.set_unit("ms");
+            });
             component.set_configuration("runtime", "container");
             component.set_configuration("region", "eu-central-1");
+
+            latency
         });
 
-        registry.register_component(|component| {
+        let catalog_latency = registry.register_component(|component| {
             component.set_id("component-catalog");
             component.set_name("Component Catalog");
             component.set_status("busy");
@@ -219,9 +259,16 @@ mod tests {
                 "Stores discovered components and their dependency relationships.",
             );
             component.add_tag("core");
-            component.set_metrics(41, 1320, 0.14);
+            let latency = component.register_metric(|metric| {
+                metric.set_id("component-catalog.latency");
+                metric.set_label("Latency");
+                metric.set_description("Representative request latency.");
+                metric.set_unit("ms");
+            });
             component.set_configuration("runtime", "container");
             component.set_configuration("region", "eu-central-1");
+
+            latency
         });
 
         registry.register_dependency(|dependency| {
@@ -229,6 +276,11 @@ mod tests {
             dependency.set_to("component-catalog");
             dependency.set_label("queries");
         });
+
+        let mut metrics = registry.update_metrics();
+        metrics.set(&api_latency, 18.0);
+        metrics.set(&catalog_latency, 41.0);
+        drop(metrics);
 
         registry
     }

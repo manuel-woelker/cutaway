@@ -7,7 +7,7 @@ pub struct GetComponentInventoryRequest {
     /// Optional target environment, such as local, staging, or production.
     pub environment: Option<String>,
 
-    /// Whether lightweight runtime metrics should be included.
+    /// Whether metric definitions should be included.
     #[serde(default = "default_include_metrics")]
     pub include_metrics: bool,
 

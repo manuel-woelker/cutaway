@@ -1,28 +1,39 @@
 import { render, screen } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 
-import { component } from "../test/fixtures";
+import { component, componentWithMetrics } from "../test/fixtures";
 import type { GraphNode } from "../graph/componentGraphModel";
 import { ComponentDetails } from "./ComponentDetails";
 
 describe("ComponentDetails", () => {
-  it("renders component summary and metrics", () => {
+  it("renders component summary and metric values", () => {
     render(() => (
       <ComponentDetails
-        component={graphNode({
-          metrics: {
-            latencyMs: 42,
-            requestsPerMinute: 1200,
-            errorRate: 0.2,
+        component={graphNode(componentWithMetrics())}
+        metricValues={[
+          {
+            metricId: "api-gateway.latency",
+            componentId: "api-gateway",
+            value: 42,
+            updatedAt: 1760000000000,
           },
-        })}
+          {
+            metricId: "api-gateway.requests",
+            componentId: "api-gateway",
+            value: 1200,
+            updatedAt: 1760000000000,
+          },
+        ]}
       />
     ));
 
     expect(screen.getByRole("complementary", { name: "Selected component details" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "API Gateway" })).toBeInTheDocument();
-    expect(screen.getByText("42 ms")).toBeInTheDocument();
-    expect(screen.getByText("1,200 rpm")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Metrics" })).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
+    expect(screen.getByText("ms")).toBeInTheDocument();
+    expect(screen.getByText("1,200")).toBeInTheDocument();
+    expect(screen.getByText("rpm")).toBeInTheDocument();
     expect(screen.queryByText("Updated")).not.toBeInTheDocument();
   });
 

@@ -40,7 +40,7 @@ The response includes components, dependency edges, and metadata describing when
 | --- | --- | --- | --- |
 | `type` | string | Yes | Request discriminator. Use `getComponentInventory` for this operation. |
 | `environment` | string | No | Filters the inventory to one environment, such as `local`, `staging`, or `production`. |
-| `includeMetrics` | boolean | No | Includes lightweight runtime metrics when available. Defaults to `true`. |
+| `includeMetrics` | boolean | No | Includes metric definitions when available. Defaults to `true`. |
 | `includeConfiguration` | boolean | No | Includes non-secret configuration summaries when available. Defaults to `false`. |
 
 # How are successful responses represented?
@@ -65,11 +65,22 @@ Successful responses have `error: null` and a `data` object.
         "layoutHints": {
           "level": 0
         },
-        "metrics": {
-          "latencyMs": 18,
-          "requestsPerMinute": 1850,
-          "errorRate": 0.03
-        },
+        "metrics": [
+          {
+            "id": "api-gateway.latency",
+            "componentId": "api-gateway",
+            "label": "Latency",
+            "description": "Representative request latency.",
+            "unit": "ms"
+          },
+          {
+            "id": "api-gateway.requests",
+            "componentId": "api-gateway",
+            "label": "Traffic",
+            "description": "Requests handled per minute.",
+            "unit": "rpm"
+          }
+        ],
         "configuration": {
           "runtime": "container",
           "region": "eu-central-1"
@@ -81,11 +92,15 @@ Successful responses have `error: null` and a `data` object.
         "status": "busy",
         "description": "Stores discovered components and their dependency relationships.",
         "tags": ["core"],
-        "metrics": {
-          "latencyMs": 41,
-          "requestsPerMinute": 1320,
-          "errorRate": 0.14
-        },
+        "metrics": [
+          {
+            "id": "component-catalog.latency",
+            "componentId": "component-catalog",
+            "label": "Latency",
+            "description": "Representative request latency.",
+            "unit": "ms"
+          }
+        ],
         "configuration": {
           "runtime": "container",
           "region": "eu-central-1"
@@ -113,7 +128,7 @@ Successful responses have `error: null` and a `data` object.
 | `description` | string | No | Short human-readable summary. |
 | `tags` | string[] | No | Labels for filtering and grouping. |
 | `layoutHints` | object | No | Optional graph layout guidance. |
-| `metrics` | object | No | Lightweight runtime metrics. Present when `includeMetrics=true` and data is available. |
+| `metrics` | object[] | No | Metric definitions. Present when `includeMetrics=true` and definitions are available. |
 | `configuration` | object | No | Non-secret configuration summary. Present when `includeConfiguration=true` and data is available. |
 
 # What layout hints can a component have?
@@ -131,6 +146,60 @@ Successful responses have `error: null` and a `data` object.
 | `label` | string | No | Short display label for graph edges. |
 
 Both `from` and `to` must reference component IDs present in the same response.
+
+# How does a client retrieve current metric values?
+
+Send a `getMetricValues` request:
+
+```json
+{
+  "type": "getMetricValues",
+  "componentIds": ["api-gateway"],
+  "metricIds": []
+}
+```
+
+Both filters are optional.
+Clients should prefer sending `componentIds` or `metricIds` so the server does not need to return every current value.
+
+The service returns cached current values that were last written through Cutaway's metric update API.
+The request does not execute metric collection logic synchronously.
+
+```json
+{
+  "error": null,
+  "data": {
+    "generatedAt": 1781712000000,
+    "values": [
+      {
+        "metricId": "api-gateway.latency",
+        "componentId": "api-gateway",
+        "value": 18,
+        "updatedAt": 1781711999000
+      }
+    ]
+  }
+}
+```
+
+# What fields does a metric definition have?
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | Yes | Stable metric identifier. |
+| `componentId` | string | Yes | Component that owns this metric. |
+| `label` | string | Yes | Human-readable display label. |
+| `description` | string | Yes | Short explanation of what is measured. |
+| `unit` | string | Yes | Display unit, such as `ms`, `%`, or `rpm`. |
+
+# What fields does a metric value have?
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `metricId` | string | Yes | Metric definition this value belongs to. |
+| `componentId` | string | Yes | Component that owns the metric. |
+| `value` | number | Yes | Latest current value. |
+| `updatedAt` | number | Yes | Unix epoch milliseconds when Cutaway recorded the value. |
 
 # How are errors represented?
 

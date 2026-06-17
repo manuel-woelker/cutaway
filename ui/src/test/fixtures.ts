@@ -16,6 +16,30 @@ export function component(overrides: Partial<InventoryComponent> = {}): Inventor
   };
 }
 
+export function componentWithMetrics(
+  overrides: Partial<InventoryComponent> = {},
+): InventoryComponent {
+  return component({
+    metrics: [
+      {
+        id: "api-gateway.latency",
+        componentId: "api-gateway",
+        label: "Latency",
+        description: "Representative request latency.",
+        unit: "ms",
+      },
+      {
+        id: "api-gateway.requests",
+        componentId: "api-gateway",
+        label: "Traffic",
+        description: "Requests handled per minute.",
+        unit: "rpm",
+      },
+    ],
+    ...overrides,
+  });
+}
+
 export function dependency(overrides: Partial<InventoryDependency> = {}): InventoryDependency {
   return {
     from: "api-gateway",

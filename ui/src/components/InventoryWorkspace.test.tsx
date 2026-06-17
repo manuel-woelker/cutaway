@@ -1,12 +1,13 @@
-import { render, screen } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { inventory } from "../test/fixtures";
+import { componentWithMetrics, inventory } from "../test/fixtures";
 import { InventoryWorkspace } from "./InventoryWorkspace";
 
 describe("InventoryWorkspace", () => {
   afterEach(() => {
     window.location.hash = "";
+    vi.restoreAllMocks();
   });
 
   it("selects the first component when the hash does not contain a valid selection", () => {
@@ -34,5 +35,49 @@ describe("InventoryWorkspace", () => {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
 
     expect(screen.getByRole("heading", { name: "Component Catalog" })).toBeInTheDocument();
+  });
+
+  it("loads metric values on demand for the selected component", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      json: async () => ({
+        error: null,
+        data: {
+          generatedAt: 1760000000000,
+          values: [
+            {
+              metricId: "api-gateway.latency",
+              componentId: "api-gateway",
+              value: 18,
+              updatedAt: 1760000000000,
+            },
+          ],
+        },
+      }),
+    } as Response);
+
+    render(() =>
+      <InventoryWorkspace
+        inventory={inventory({
+          components: [
+            componentWithMetrics(),
+          ],
+          dependencies: [],
+        })}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("18")).toBeInTheDocument());
+
+    expect(fetchMock).toHaveBeenCalledWith("/cutaway", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "getMetricValues",
+        componentIds: ["api-gateway"],
+        metricIds: [],
+      }),
+    });
   });
 });

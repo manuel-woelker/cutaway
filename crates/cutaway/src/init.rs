@@ -3,11 +3,18 @@ use crate::registry::{ComponentDescription, CutawayRegistry, DependencyDescripti
 #[cfg(feature = "server")]
 use crate::{CutawayServer, CutawayServerError, Handler};
 
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::{Arc, Condvar, Mutex as StdMutex};
+use std::thread;
+use std::time::Duration;
+
+use parking_lot::Mutex as ParkingMutex;
+
 #[cfg(feature = "server")]
 use std::net::SocketAddr;
 
 #[cfg(feature = "server")]
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 
 /// Creates a builder for initializing Cutaway in an embedding application.
 pub fn init() -> CutawayBuilder {
@@ -62,6 +69,7 @@ impl CutawayBuilder {
 
         let cutaway = Cutaway {
             registry,
+            periodic_tasks: Arc::new(ParkingMutex::new(Vec::new())),
             #[cfg(feature = "server")]
             http_server,
         };
@@ -77,14 +85,47 @@ impl CutawayBuilder {
 /// Initialized Cutaway runtime.
 pub struct Cutaway {
     registry: CutawayRegistry,
+    periodic_tasks: Arc<ParkingMutex<Vec<CutawayPeriodicTask>>>,
     #[cfg(feature = "server")]
     http_server: Option<CutawayHttpServer>,
 }
 
 impl Cutaway {
     /// Registers a component in the runtime registry.
-    pub fn register_component(&self, f: impl FnOnce(&mut ComponentDescription)) {
-        self.registry.register_component(f);
+    pub fn register_component<R>(&self, f: impl FnOnce(&mut ComponentDescription) -> R) -> R {
+        self.registry.register_component(f)
+    }
+
+    /// Returns a guard for updating metric values under one lock.
+    pub fn update_metrics(&self) -> crate::MetricsUpdate<'_> {
+        self.registry.update_metrics()
+    }
+
+    /// Runs a periodic task until the Cutaway runtime is dropped.
+    pub fn every(&self, interval: Duration, task: impl Fn() + Send + 'static) {
+        let stop = Arc::new((StdMutex::new(false), Condvar::new()));
+        let thread_stop = Arc::clone(&stop);
+
+        let thread = thread::spawn(move || {
+            loop {
+                let _ = panic::catch_unwind(AssertUnwindSafe(&task));
+
+                let (lock, cvar) = &*thread_stop;
+                let stop = lock.lock().expect("periodic task stop lock was poisoned");
+                let (stop, _) = cvar
+                    .wait_timeout_while(stop, interval, |stop| !*stop)
+                    .expect("periodic task stop lock was poisoned");
+
+                if *stop {
+                    break;
+                }
+            }
+        });
+
+        self.periodic_tasks.lock().push(CutawayPeriodicTask {
+            stop,
+            thread: Some(thread),
+        });
     }
 
     /// Registers a dependency edge in the runtime registry.
@@ -162,13 +203,32 @@ impl Cutaway {
 
     /// Waits for the background HTTP server thread to exit.
     #[cfg(feature = "server")]
-    pub fn wait_for_http_server(self) -> Result<(), CutawayInitError> {
-        let Some(http_server) = self.http_server else {
+    pub fn wait_for_http_server(mut self) -> Result<(), CutawayInitError> {
+        let Some(http_server) = self.http_server.take() else {
             return Ok(());
         };
 
         http_server.join()
     }
+}
+
+impl Drop for Cutaway {
+    fn drop(&mut self) {
+        for mut task in self.periodic_tasks.lock().drain(..) {
+            let (lock, cvar) = &*task.stop;
+            *lock.lock().expect("periodic task stop lock was poisoned") = true;
+            cvar.notify_all();
+
+            if let Some(thread) = task.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+}
+
+struct CutawayPeriodicTask {
+    stop: Arc<(StdMutex<bool>, Condvar)>,
+    thread: Option<thread::JoinHandle<()>>,
 }
 
 #[cfg(feature = "server")]
@@ -234,6 +294,11 @@ fn start_http_server(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use super::init;
 
     #[test]
@@ -300,6 +365,67 @@ mod tests {
         assert!(inventory.dependencies.iter().any(|dependency| {
             dependency.from == "cutaway" && dependency.to == "cutaway-registry"
         }));
+    }
+
+    #[test]
+    fn periodic_tasks_can_update_metric_handles() {
+        let runtime = init().start().unwrap();
+        let registry = runtime.registry();
+        let requests = runtime.register_component(|component| {
+            component.set_id("api-gateway");
+            component.set_name("API Gateway");
+
+            component.register_metric(|metric| {
+                metric.set_id("api-gateway.requests");
+                metric.set_label("Traffic");
+                metric.set_description("Requests handled per minute.");
+                metric.set_unit("rpm");
+            })
+        });
+
+        let task_registry = registry.clone();
+        runtime.every(Duration::from_millis(5), move || {
+            task_registry.update_metrics().set(&requests, 42.0);
+        });
+
+        let deadline = Instant::now() + Duration::from_millis(100);
+
+        loop {
+            let snapshot = registry.metric_snapshot(&["api-gateway".into()], &[]);
+
+            if snapshot.values.first().map(|sample| sample.value) == Some(42.0) {
+                break;
+            }
+
+            assert!(
+                Instant::now() < deadline,
+                "periodic task did not update the metric handle"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn periodic_task_panics_do_not_stop_later_ticks() {
+        let runtime = init().start().unwrap();
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let task_ticks = Arc::clone(&ticks);
+
+        runtime.every(Duration::from_millis(5), move || {
+            let tick = task_ticks.fetch_add(1, Ordering::Relaxed);
+
+            assert!(tick != 0, "first tick fails");
+        });
+
+        let deadline = Instant::now() + Duration::from_millis(100);
+
+        while ticks.load(Ordering::Relaxed) < 2 {
+            assert!(
+                Instant::now() < deadline,
+                "periodic task did not continue after panic"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[cfg(feature = "server")]

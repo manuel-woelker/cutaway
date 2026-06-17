@@ -1,11 +1,27 @@
 /** Health state reported by the Cutaway inventory API. */
 export type ComponentStatus = "healthy" | "degraded" | "busy" | "unknown";
 
-/** Lightweight runtime metrics for a component. */
-export type ComponentMetrics = {
-  latencyMs: number;
-  requestsPerMinute: number;
-  errorRate: number;
+/** Static metadata for a metric exposed by a component. */
+export type MetricDefinition = {
+  id: string;
+  componentId: string;
+  label: string;
+  description: string;
+  unit: string;
+};
+
+/** Current value for a metric. */
+export type MetricSample = {
+  metricId: string;
+  componentId: string;
+  value: number;
+  updatedAt: number;
+};
+
+/** Current metric values returned by the Cutaway service. */
+export type MetricSnapshot = {
+  generatedAt: number;
+  values: MetricSample[];
 };
 
 /** Component node returned by the inventory API. */
@@ -18,7 +34,7 @@ export type InventoryComponent = {
   layoutHints?: {
     level?: number;
   };
-  metrics?: ComponentMetrics;
+  metrics?: MetricDefinition[];
   configuration?: Record<string, string>;
   keyConfiguration?: Record<string, string>;
 };

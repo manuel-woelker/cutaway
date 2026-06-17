@@ -8,12 +8,17 @@ use crate::component_dependency::ComponentDependency;
 use crate::component_id::ComponentId;
 use crate::component_inventory::ComponentInventory;
 use crate::component_layout_hints::ComponentLayoutHints;
-use crate::component_metrics::ComponentMetrics;
+use crate::metric_definition::MetricDefinition;
+use crate::metric_handle::MetricHandle;
+use crate::metric_id::MetricId;
+use crate::metric_snapshot::MetricSnapshot;
+use crate::metric_value_store::{MetricValueRef, MetricValueStore, MetricsUpdate};
 
 /// Shared registry for components discovered or declared by an embedding application.
 #[derive(Clone, Default)]
 pub struct CutawayRegistry {
     inner: Arc<RwLock<CutawayRegistryInner>>,
+    metrics: MetricValueStore,
 }
 
 #[derive(Default)]
@@ -23,7 +28,7 @@ struct CutawayRegistryInner {
 }
 
 /// Mutable component description used while registering a component.
-#[derive(Clone, Default, Debug, PartialEq)]
+#[derive(Clone, Default, Debug)]
 pub struct ComponentDescription {
     id: Option<ComponentId>,
     name: Option<String>,
@@ -31,9 +36,10 @@ pub struct ComponentDescription {
     description: Option<String>,
     tags: Vec<String>,
     level: Option<u32>,
-    metrics: Option<ComponentMetrics>,
+    metrics: Vec<MetricDescription>,
     configuration: BTreeMap<String, String>,
     key_configuration: BTreeMap<String, String>,
+    metric_values: MetricValueStore,
 }
 
 impl ComponentDescription {
@@ -67,13 +73,18 @@ impl ComponentDescription {
         self.level = Some(level);
     }
 
-    /// Sets lightweight runtime metrics.
-    pub fn set_metrics(&mut self, latency_ms: u32, requests_per_minute: u32, error_rate: f32) {
-        self.metrics = Some(ComponentMetrics {
-            latency_ms,
-            requests_per_minute,
-            error_rate,
-        });
+    /// Registers metric metadata and returns a handle for updating its value.
+    pub fn register_metric(&mut self, f: impl FnOnce(&mut MetricDescription)) -> MetricHandle {
+        let handle = self.metric_values.allocate();
+        let mut metric = MetricDescription {
+            handle: handle.clone(),
+            ..MetricDescription::default()
+        };
+
+        f(&mut metric);
+        self.metrics.push(metric);
+
+        handle
     }
 
     /// Adds a non-secret configuration value.
@@ -88,6 +99,50 @@ impl ComponentDescription {
 
         self.configuration.insert(key.clone(), value.clone());
         self.key_configuration.insert(key, value);
+    }
+}
+
+/// Mutable metric description used while registering a component metric.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MetricDescription {
+    id: Option<MetricId>,
+    label: Option<String>,
+    description: Option<String>,
+    unit: Option<String>,
+    handle: MetricHandle,
+}
+
+impl Default for MetricDescription {
+    fn default() -> Self {
+        Self {
+            id: None,
+            label: None,
+            description: None,
+            unit: None,
+            handle: MetricHandle::new(0, 0),
+        }
+    }
+}
+
+impl MetricDescription {
+    /// Sets the stable metric identifier.
+    pub fn set_id(&mut self, id: impl Into<MetricId>) {
+        self.id = Some(id.into());
+    }
+
+    /// Sets the human-readable metric label.
+    pub fn set_label(&mut self, label: impl Into<String>) {
+        self.label = Some(label.into());
+    }
+
+    /// Sets a short human-readable metric description.
+    pub fn set_description(&mut self, description: impl Into<String>) {
+        self.description = Some(description.into());
+    }
+
+    /// Sets the display unit for this metric.
+    pub fn set_unit(&mut self, unit: impl Into<String>) {
+        self.unit = Some(unit.into());
     }
 }
 
@@ -118,10 +173,14 @@ impl DependencyDescription {
 
 impl CutawayRegistry {
     /// Registers a component description.
-    pub fn register_component(&self, f: impl FnOnce(&mut ComponentDescription)) {
-        let mut component = ComponentDescription::default();
-        f(&mut component);
+    pub fn register_component<R>(&self, f: impl FnOnce(&mut ComponentDescription) -> R) -> R {
+        let mut component = ComponentDescription {
+            metric_values: self.metrics.clone(),
+            ..ComponentDescription::default()
+        };
+        let result = f(&mut component);
         self.inner.write().components.push(component);
+        result
     }
 
     /// Registers a dependency edge between two components.
@@ -163,6 +222,25 @@ impl CutawayRegistry {
             dependencies,
         }
     }
+
+    /// Returns a guard for updating metric values under one lock.
+    pub fn update_metrics(&self) -> MetricsUpdate<'_> {
+        self.metrics.update()
+    }
+
+    /// Creates a serializable snapshot of current metric values.
+    pub fn metric_snapshot(
+        &self,
+        component_ids: &[ComponentId],
+        metric_ids: &[MetricId],
+    ) -> MetricSnapshot {
+        let refs = {
+            let inner = self.inner.read();
+            inner.metric_value_refs(component_ids, metric_ids)
+        };
+
+        self.metrics.snapshot(&refs)
+    }
 }
 
 impl ComponentDescription {
@@ -172,11 +250,13 @@ impl ComponentDescription {
         include_metrics: bool,
         include_configuration: bool,
     ) -> Component {
+        let id = self
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("component-{index}").into());
+
         Component {
-            id: self
-                .id
-                .clone()
-                .unwrap_or_else(|| format!("component-{index}").into()),
+            id: id.clone(),
             name: self
                 .name
                 .clone()
@@ -187,7 +267,9 @@ impl ComponentDescription {
             layout_hints: self
                 .level
                 .map(|level| ComponentLayoutHints { level: Some(level) }),
-            metrics: include_metrics.then(|| self.metrics.clone()).flatten(),
+            metrics: include_metrics
+                .then(|| self.metric_definitions(id, index))
+                .filter(|metrics| !metrics.is_empty()),
             configuration: include_configuration
                 .then(|| self.configuration.clone())
                 .filter(|configuration| !configuration.is_empty()),
@@ -195,6 +277,20 @@ impl ComponentDescription {
                 .then(|| self.key_configuration.clone())
                 .filter(|configuration| !configuration.is_empty()),
         }
+    }
+
+    fn metric_definitions(
+        &self,
+        component_id: ComponentId,
+        component_index: usize,
+    ) -> Vec<MetricDefinition> {
+        self.metrics
+            .iter()
+            .enumerate()
+            .map(|(metric_index, metric)| {
+                metric.to_definition(component_id.clone(), component_index, metric_index)
+            })
+            .collect()
     }
 }
 
@@ -208,6 +304,79 @@ impl DependencyDescription {
     }
 }
 
+impl MetricDescription {
+    fn to_definition(
+        &self,
+        component_id: ComponentId,
+        component_index: usize,
+        metric_index: usize,
+    ) -> MetricDefinition {
+        MetricDefinition {
+            id: self.id.clone().unwrap_or_else(|| {
+                format!("component-{component_index}.metric-{metric_index}").into()
+            }),
+            component_id,
+            label: self
+                .label
+                .clone()
+                .unwrap_or_else(|| "Unnamed Metric".to_string()),
+            description: self.description.clone().unwrap_or_default(),
+            unit: self.unit.clone().unwrap_or_default(),
+        }
+    }
+}
+
+impl CutawayRegistryInner {
+    fn metric_value_refs(
+        &self,
+        component_ids: &[ComponentId],
+        metric_ids: &[MetricId],
+    ) -> Vec<MetricValueRef> {
+        self.components
+            .iter()
+            .enumerate()
+            .flat_map(|(component_index, component)| {
+                let component_id = component
+                    .id
+                    .clone()
+                    .unwrap_or_else(|| format!("component-{component_index}").into());
+
+                component
+                    .metrics
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(metric_index, metric)| {
+                        let definition = metric.to_definition(
+                            component_id.clone(),
+                            component_index,
+                            metric_index,
+                        );
+
+                        if !component_ids.is_empty()
+                            && !component_ids
+                                .iter()
+                                .any(|id| id == &definition.component_id)
+                        {
+                            return None;
+                        }
+
+                        if !metric_ids.is_empty()
+                            && !metric_ids.iter().any(|id| id == &definition.id)
+                        {
+                            return None;
+                        }
+
+                        Some(MetricValueRef {
+                            metric_id: definition.id,
+                            component_id: definition.component_id,
+                            handle: metric.handle.clone(),
+                        })
+                    })
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::registry::CutawayRegistry;
@@ -216,17 +385,26 @@ mod tests {
     fn creates_inventory_from_registered_components() {
         let registry = CutawayRegistry::default();
 
-        registry.register_component(|component| {
+        let latency = registry.register_component(|component| {
             component.set_id("api-gateway");
             component.set_name("API Gateway");
             component.set_status("healthy");
             component.set_description("Routes requests into the system.");
             component.add_tag("edge");
             component.set_level(0);
-            component.set_metrics(18, 1850, 0.03);
+            let latency = component.register_metric(|metric| {
+                metric.set_id("api-gateway.latency");
+                metric.set_label("Latency");
+                metric.set_description("Representative request latency.");
+                metric.set_unit("ms");
+            });
             component.set_configuration("runtime", "container");
             component.set_key_configuration("region", "eu-central-1");
+
+            latency
         });
+
+        registry.update_metrics().set(&latency, 18.0);
 
         let inventory = registry.component_inventory("local", true, true);
 
@@ -242,7 +420,10 @@ mod tests {
                 .and_then(|hints| hints.level),
             Some(0)
         );
-        assert!(inventory.components[0].metrics.is_some());
+        let metrics = inventory.components[0].metrics.as_ref().unwrap();
+        assert_eq!(metrics[0].id, "api-gateway.latency");
+        assert_eq!(metrics[0].component_id, "api-gateway");
+        assert_eq!(metrics[0].unit, "ms");
         assert!(inventory.components[0].configuration.is_some());
         assert_eq!(
             inventory.components[0]
@@ -251,6 +432,35 @@ mod tests {
                 .and_then(|configuration| configuration.get("region")),
             Some(&"eu-central-1".to_string())
         );
+    }
+
+    #[test]
+    fn creates_metric_snapshot_from_updated_handles() {
+        let registry = CutawayRegistry::default();
+        let latency = registry.register_component(|component| {
+            component.set_id("api-gateway");
+            component.set_name("API Gateway");
+
+            component.register_metric(|metric| {
+                metric.set_id("api-gateway.latency");
+                metric.set_label("Latency");
+                metric.set_description("Representative request latency.");
+                metric.set_unit("ms");
+            })
+        });
+
+        {
+            let mut metrics = registry.update_metrics();
+            metrics.set(&latency, 18.0);
+        }
+
+        let snapshot = registry.metric_snapshot(&["api-gateway".into()], &[]);
+
+        assert_eq!(snapshot.values.len(), 1);
+        assert_eq!(snapshot.values[0].component_id, "api-gateway");
+        assert_eq!(snapshot.values[0].metric_id, "api-gateway.latency");
+        assert_eq!(snapshot.values[0].value, 18.0);
+        assert!(snapshot.values[0].updated_at > 0);
     }
 
     #[test]

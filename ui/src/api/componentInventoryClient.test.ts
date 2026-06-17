@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { inventory } from "../test/fixtures";
-import { fetchComponentInventory } from "./componentInventoryClient";
+import { fetchComponentInventory, fetchMetricValues } from "./componentInventoryClient";
 
 describe("fetchComponentInventory", () => {
   afterEach(() => {
@@ -52,6 +52,56 @@ describe("fetchComponentInventory", () => {
     await expect(fetchComponentInventory()).rejects.toThrow(
       "Inventory response did not include data",
     );
+  });
+});
+
+describe("fetchMetricValues", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("posts filtered metric value requests and returns response data", async () => {
+    const data = {
+      generatedAt: 1760000000000,
+      values: [
+        {
+          metricId: "api-gateway.latency",
+          componentId: "api-gateway",
+          value: 18,
+          updatedAt: 1760000000000,
+        },
+      ],
+    };
+    const fetchMock = mockFetch({
+      error: null,
+      data,
+    });
+
+    await expect(fetchMetricValues({ componentIds: ["api-gateway"] })).resolves.toEqual(data);
+
+    expect(fetchMock).toHaveBeenCalledWith("/cutaway", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "getMetricValues",
+        componentIds: ["api-gateway"],
+        metricIds: [],
+      }),
+    });
+  });
+
+  it("throws when metric value responses contain an error", async () => {
+    mockFetch({
+      error: {
+        code: "invalid_request",
+        message: "invalid metric request",
+      },
+      data: null,
+    });
+
+    await expect(fetchMetricValues()).rejects.toThrow("invalid metric request");
   });
 });
 

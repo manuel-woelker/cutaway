@@ -221,32 +221,68 @@ The UI should prefer filtered requests.
 
 # What implementation order should we follow?
 
-- [ ] Replace the fixed `ComponentMetrics` demo type with first-class metric definition types.
-- [ ] Add `MetricId`, likely backed by `IdString`, matching the existing `ComponentId` pattern.
-- [ ] Add serializable `MetricDefinition`, `MetricUnit`, `MetricSample`, and `MetricSnapshot` structs.
-- [ ] Add an opaque `MetricHandle` returned when registering a metric.
-- [ ] Store metric definitions separately from current values.
-- [ ] Store current metric values and `updatedAt` timestamps in an indexed metric value store.
-- [ ] Add builder methods for registering metric definitions on components and returning handles.
-- [ ] Add `Cutaway::update_metrics` returning an RAII update guard that releases the value-store lock on drop.
-- [ ] Add update-guard methods such as `set(handle, value)` and `clear(handle)`.
-- [ ] Add a small clock abstraction or injectable time source if needed to keep timestamp tests deterministic.
-- [ ] Add convenience methods for registering fixed-interval update tasks.
-- [ ] Ensure periodic tasks update handles, not registry-owned component definitions.
-- [ ] Add API request/response structs for retrieving current metric values on demand.
-- [ ] Support filtering metric-value requests by component ID and metric ID.
-- [ ] Update `docs/HTTP-API.md` with metric metadata and current-value retrieval examples.
-- [ ] Update the dummy example with several metrics whose handles are periodically updated.
-- [ ] Update the UI types and API client to understand metric definitions and current values.
-- [ ] Add UI rendering for metric values in component details without forcing graph layout changes.
-- [ ] Fetch metric values only when the selected component details view needs them.
-- [ ] Add a manual refresh affordance before adding any automatic refresh interval.
-- [ ] Add unit tests for metric ID serialization, registry metric registration, batched metric updates, periodic tasks, and handler responses.
-- [ ] Add UI tests for parsing and displaying metric definitions and values.
-- [ ] Run `cargo fmt --all --check`.
-- [ ] Run `cargo test --workspace --all-targets --all-features`.
-- [ ] Run `cd ui && pnpm run test`.
-- [ ] Run `nao check`.
+- [x] Replace the fixed `ComponentMetrics` demo type with first-class metric definition types.
+- [x] Add `MetricId`, likely backed by `IdString`, matching the existing `ComponentId` pattern.
+- [x] Add serializable `MetricDefinition`, `MetricSample`, and `MetricSnapshot` structs.
+- [x] Add an opaque `MetricHandle` returned when registering a metric.
+- [x] Store metric definitions separately from current values.
+- [x] Store current metric values and `updatedAt` timestamps in an indexed metric value store.
+- [x] Add builder methods for registering metric definitions on components and returning handles.
+- [x] Add `Cutaway::update_metrics` returning an RAII update guard that releases the value-store lock on drop.
+- [x] Add update-guard methods such as `set(handle, value)` and `clear(handle)`.
+- [x] Add a small clock abstraction or injectable time source if needed to keep timestamp tests deterministic.
+- [x] Add convenience methods for registering fixed-interval update tasks.
+- [x] Ensure periodic tasks update handles, not registry-owned component definitions.
+- [x] Add API request/response structs for retrieving current metric values on demand.
+- [x] Support filtering metric-value requests by component ID and metric ID.
+- [x] Update `docs/HTTP-API.md` with metric metadata and current-value retrieval examples.
+- [x] Update the dummy example with several metrics whose handles are periodically updated.
+- [x] Update the UI types and API client to understand metric definitions and current values.
+- [x] Add UI rendering for metric values in component details without forcing graph layout changes.
+- [x] Fetch metric values only when the selected component details view needs them.
+- [x] Add a manual refresh affordance before adding any automatic refresh interval.
+- [x] Add unit tests for metric ID serialization, registry metric registration, batched metric updates, periodic tasks, and handler responses.
+- [x] Add UI tests for parsing and displaying metric definitions and values.
+- [x] Run `cargo fmt --all --check`.
+- [x] Run `cargo test --workspace --all-targets --all-features`.
+- [x] Run `cd ui && pnpm run test`.
+- [x] Run `nao check`.
+
+# What was implemented?
+
+Cutaway now models metrics as first-class component metadata and separates current values from inventory structure.
+Registering a component metric returns an opaque `MetricHandle`.
+Metric values are updated through `Cutaway::update_metrics` or `CutawayRegistry::update_metrics`, which return an RAII guard that holds the metric value-store write lock until dropped.
+
+The value store keeps the latest numeric value and an internally generated `updatedAt` Unix epoch millisecond timestamp.
+The current implementation uses one lock around the value vector for clear, cheap batched updates and one read lock for snapshots.
+
+The HTTP API now supports `getMetricValues` with optional `componentIds` and `metricIds` filters.
+The UI loads metric values on demand for the selected component details panel and exposes a manual refresh button.
+The graph layout continues to use metric definitions only as component metadata and does not re-layout on value refresh.
+
+# What changed from the original plan?
+
+`MetricUnit` was not added as a dedicated Rust type.
+Metric units are stored as strings in `MetricDefinition`.
+This matches the documented assumption that typed units can wait until UI formatting and adapter needs become more concrete.
+
+The periodic update helper starts tasks immediately and catches panics so later ticks can continue.
+Tasks are stopped when the `Cutaway` runtime is dropped.
+
+# What verification was run?
+
+The implementation was verified with:
+
+```bash
+cargo fmt --all --check
+cargo test --workspace --all-targets --all-features
+cd ui && pnpm run check
+cd ui && pnpm run test
+cd ui && pnpm run build
+cd ui && pnpm run build:single
+nao check
+```
 
 # How should locking be handled?
 

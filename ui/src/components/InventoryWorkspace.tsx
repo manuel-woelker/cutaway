@@ -1,12 +1,13 @@
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 
+import { fetchMetricValues } from "../api/componentInventoryClient";
 import { buildComponentGraph } from "../graph/componentGraphModel";
 import {
   onHashUiStateChange,
   parseHashUiState,
   writeSelectedComponentToHash,
 } from "../state/hashUiState";
-import type { ComponentInventory } from "../types/componentInventory";
+import type { ComponentInventory, MetricSample } from "../types/componentInventory";
 import { ComponentDetails } from "./ComponentDetails";
 import { ComponentGraph } from "./ComponentGraph";
 
@@ -17,6 +18,9 @@ type InventoryWorkspaceProps = {
 /** Coordinates inventory-specific state and delegates rendering to focused UI components. */
 export function InventoryWorkspace(props: InventoryWorkspaceProps) {
   const [selectedId, setSelectedId] = createSignal<string>();
+  const [metricValues, setMetricValues] = createSignal<MetricSample[]>([]);
+  const [metricsLoading, setMetricsLoading] = createSignal(false);
+  const [metricsError, setMetricsError] = createSignal<string>();
 
   const graph = createMemo(() =>
     buildComponentGraph(props.inventory.components, props.inventory.dependencies),
@@ -57,6 +61,43 @@ export function InventoryWorkspace(props: InventoryWorkspaceProps) {
     return nodes.find((component) => component.id === selectedId()) ?? nodes[0];
   });
 
+  const refreshMetrics = async () => {
+    const component = selectedComponent();
+
+    if (!component?.metrics?.length) {
+      setMetricValues([]);
+      setMetricsError(undefined);
+      setMetricsLoading(false);
+      return;
+    }
+
+    const componentId = component.id;
+    setMetricsLoading(true);
+    setMetricsError(undefined);
+
+    try {
+      const snapshot = await fetchMetricValues({ componentIds: [componentId] });
+
+      if (selectedComponent()?.id === componentId) {
+        setMetricValues(snapshot.values);
+      }
+    } catch (error) {
+      if (selectedComponent()?.id === componentId) {
+        setMetricValues([]);
+        setMetricsError(error instanceof Error ? error.message : "Failed to load metrics");
+      }
+    } finally {
+      if (selectedComponent()?.id === componentId) {
+        setMetricsLoading(false);
+      }
+    }
+  };
+
+  createEffect(() => {
+    selectedComponent()?.id;
+    void refreshMetrics();
+  });
+
   return (
     <div class="content-grid">
       <ComponentGraph
@@ -66,7 +107,15 @@ export function InventoryWorkspace(props: InventoryWorkspaceProps) {
       />
 
       <Show when={selectedComponent()}>
-        {(component) => <ComponentDetails component={component()} />}
+        {(component) => (
+          <ComponentDetails
+            component={component()}
+            metricValues={metricValues()}
+            metricsLoading={metricsLoading()}
+            metricsError={metricsError()}
+            onRefreshMetrics={refreshMetrics}
+          />
+        )}
       </Show>
     </div>
   );
