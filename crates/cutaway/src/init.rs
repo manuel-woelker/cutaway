@@ -99,8 +99,8 @@ impl Cutaway {
         self.registry.register_component(f)
     }
 
-    /// Returns a guard for updating metric values under one lock.
-    pub fn update_metrics(&self) -> crate::MetricsUpdate<'_> {
+    /// Returns a guard for batching metric value updates.
+    pub fn update_metrics(&self) -> crate::MetricsUpdate {
         self.registry.update_metrics()
     }
 

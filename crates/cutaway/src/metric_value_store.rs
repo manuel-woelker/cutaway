@@ -1,8 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use parking_lot::{RwLock, RwLockWriteGuard};
+use parking_lot::{Mutex, RwLock};
 
 use crate::{ComponentId, MetricHandle, MetricId, MetricSample, MetricSnapshot};
 
@@ -12,6 +14,7 @@ static NEXT_STORE_ID: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct MetricValueStore {
     store_id: u64,
     inner: Arc<RwLock<Vec<MetricValueSlot>>>,
+    worker: Arc<MetricValueWorker>,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -37,9 +40,14 @@ impl Default for MetricValueStore {
 
 impl MetricValueStore {
     fn new(now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        let store_id = NEXT_STORE_ID.fetch_add(1, Ordering::Relaxed);
+        let inner = Arc::new(RwLock::new(Vec::new()));
+        let worker = Arc::new(MetricValueWorker::start(store_id, Arc::clone(&inner)));
+
         Self {
-            store_id: NEXT_STORE_ID.fetch_add(1, Ordering::Relaxed),
-            inner: Arc::new(RwLock::new(Vec::new())),
+            store_id,
+            inner,
+            worker,
             now: Arc::new(now),
         }
     }
@@ -58,11 +66,12 @@ impl MetricValueStore {
         MetricHandle::new(self.store_id, index)
     }
 
-    pub(crate) fn update(&self) -> MetricsUpdate<'_> {
+    pub(crate) fn update(&self) -> MetricsUpdate {
         MetricsUpdate {
             store_id: self.store_id,
-            slots: self.inner.write(),
+            updates: self.worker.sender(),
             now: Arc::clone(&self.now),
+            operations: Vec::new(),
         }
     }
 
@@ -93,27 +102,91 @@ impl MetricValueStore {
     }
 }
 
-/// Short-lived guard for batching metric value updates under one lock.
-#[must_use = "dropping the metrics update guard immediately performs no updates"]
-pub struct MetricsUpdate<'a> {
-    store_id: u64,
-    slots: RwLockWriteGuard<'a, Vec<MetricValueSlot>>,
-    now: Arc<dyn Fn() -> u64 + Send + Sync>,
+struct MetricValueWorker {
+    updates: Mutex<Option<Sender<MetricValueEvent>>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl MetricsUpdate<'_> {
+impl MetricValueWorker {
+    fn start(store_id: u64, inner: Arc<RwLock<Vec<MetricValueSlot>>>) -> Self {
+        let (updates, pending_updates) = channel();
+        let thread = thread::spawn(move || {
+            while let Ok(event) = pending_updates.recv() {
+                apply_metric_value_event(store_id, &inner, event);
+            }
+        });
+
+        Self {
+            updates: Mutex::new(Some(updates)),
+            thread: Mutex::new(Some(thread)),
+        }
+    }
+
+    fn sender(&self) -> Option<Sender<MetricValueEvent>> {
+        self.updates.lock().clone()
+    }
+}
+
+impl Drop for MetricValueWorker {
+    fn drop(&mut self) {
+        self.updates.lock().take();
+
+        if let Some(thread) = self.thread.lock().take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn apply_metric_value_event(
+    store_id: u64,
+    inner: &RwLock<Vec<MetricValueSlot>>,
+    event: MetricValueEvent,
+) {
+    if event.store_id != store_id {
+        return;
+    }
+
+    let mut slots = inner.write();
+
+    for operation in event.operations {
+        let Some(slot) = slots.get_mut(operation.index) else {
+            continue;
+        };
+
+        match operation.value {
+            Some(value) => {
+                slot.value = Some(value);
+                slot.updated_at = Some(operation.updated_at);
+            }
+            None => {
+                slot.value = None;
+                slot.updated_at = None;
+            }
+        }
+    }
+}
+
+/// Short-lived guard for batching metric value updates.
+#[must_use = "dropping the metrics update guard immediately performs no updates"]
+pub struct MetricsUpdate {
+    store_id: u64,
+    updates: Option<Sender<MetricValueEvent>>,
+    now: Arc<dyn Fn() -> u64 + Send + Sync>,
+    operations: Vec<MetricValueOperation>,
+}
+
+impl MetricsUpdate {
     /// Sets the current value for a metric and records the update timestamp.
     pub fn set(&mut self, handle: &MetricHandle, value: f64) {
         if handle.store_id != self.store_id {
             return;
         }
 
-        let Some(slot) = self.slots.get_mut(handle.index) else {
-            return;
-        };
-
-        slot.value = Some(value);
-        slot.updated_at = Some((self.now)());
+        self.operations.push(MetricValueOperation {
+            index: handle.index,
+            value: Some(value),
+            updated_at: (self.now)(),
+        });
     }
 
     /// Marks the metric value as currently unavailable.
@@ -122,13 +195,42 @@ impl MetricsUpdate<'_> {
             return;
         }
 
-        let Some(slot) = self.slots.get_mut(handle.index) else {
+        self.operations.push(MetricValueOperation {
+            index: handle.index,
+            value: None,
+            updated_at: (self.now)(),
+        });
+    }
+}
+
+impl Drop for MetricsUpdate {
+    fn drop(&mut self) {
+        if self.operations.is_empty() {
             return;
+        }
+
+        let event = MetricValueEvent {
+            store_id: self.store_id,
+            operations: std::mem::take(&mut self.operations),
         };
 
-        slot.value = None;
-        slot.updated_at = None;
+        if let Some(updates) = self.updates.as_ref() {
+            let _ = updates.send(event);
+        }
     }
+}
+
+#[derive(Debug)]
+struct MetricValueEvent {
+    store_id: u64,
+    operations: Vec<MetricValueOperation>,
+}
+
+#[derive(Debug)]
+struct MetricValueOperation {
+    index: usize,
+    value: Option<f64>,
+    updated_at: u64,
 }
 
 #[derive(Clone)]
@@ -150,8 +252,11 @@ fn system_time_epoch_millis() -> u64 {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use super::{MetricValueRef, MetricValueStore};
+    use crate::MetricSnapshot;
     use crate::{ComponentId, MetricId};
 
     #[test]
@@ -171,7 +276,7 @@ mod tests {
             update.set(&latency, 18.0);
         }
 
-        let snapshot = store.snapshot(&[
+        let refs = [
             MetricValueRef {
                 metric_id: MetricId::from("requests"),
                 component_id: ComponentId::from("api"),
@@ -182,13 +287,41 @@ mod tests {
                 component_id: ComponentId::from("api"),
                 handle: latency,
             },
-        ]);
+        ];
+        let snapshot = wait_for_snapshot(&store, &refs, |snapshot| snapshot.values.len() == 2);
 
         assert_eq!(snapshot.generated_at, 1001);
         assert_eq!(snapshot.values[0].value, 1200.0);
         assert_eq!(snapshot.values[0].updated_at, 1000);
         assert_eq!(snapshot.values[1].value, 18.0);
         assert_eq!(snapshot.values[1].updated_at, 1001);
+    }
+
+    #[test]
+    fn applies_updates_only_after_guard_is_dropped() {
+        let store = MetricValueStore::with_clock(|| 1000);
+        let handle = store.allocate();
+        let metric = MetricValueRef {
+            metric_id: MetricId::from("requests"),
+            component_id: ComponentId::from("api"),
+            handle,
+        };
+
+        let mut update = store.update();
+        update.set(&metric.handle, 1.0);
+
+        assert!(
+            store
+                .snapshot(std::slice::from_ref(&metric))
+                .values
+                .is_empty()
+        );
+
+        drop(update);
+
+        let snapshot = wait_for_snapshot(&store, &[metric], |snapshot| snapshot.values.len() == 1);
+
+        assert_eq!(snapshot.values[0].value, 1.0);
     }
 
     #[test]
@@ -209,5 +342,28 @@ mod tests {
         }]);
 
         assert!(snapshot.values.is_empty());
+    }
+
+    fn wait_for_snapshot(
+        store: &MetricValueStore,
+        refs: &[MetricValueRef],
+        ready: impl Fn(&MetricSnapshot) -> bool,
+    ) -> MetricSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(1);
+
+        loop {
+            let snapshot = store.snapshot(refs);
+
+            if ready(&snapshot) {
+                return snapshot;
+            }
+
+            assert!(
+                Instant::now() < deadline,
+                "metric worker did not apply updates before timeout"
+            );
+
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 }

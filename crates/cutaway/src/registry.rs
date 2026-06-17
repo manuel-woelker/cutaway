@@ -223,8 +223,8 @@ impl CutawayRegistry {
         }
     }
 
-    /// Returns a guard for updating metric values under one lock.
-    pub fn update_metrics(&self) -> MetricsUpdate<'_> {
+    /// Returns a guard for batching metric value updates.
+    pub fn update_metrics(&self) -> MetricsUpdate {
         self.metrics.update()
     }
 
@@ -379,6 +379,10 @@ impl CutawayRegistryInner {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use crate::MetricSnapshot;
     use crate::registry::CutawayRegistry;
 
     #[test]
@@ -454,7 +458,10 @@ mod tests {
             metrics.set(&latency, 18.0);
         }
 
-        let snapshot = registry.metric_snapshot(&["api-gateway".into()], &[]);
+        let component_ids = ["api-gateway".into()];
+        let snapshot = wait_for_metric_snapshot(&registry, &component_ids, &[], |snapshot| {
+            snapshot.values.len() == 1
+        });
 
         assert_eq!(snapshot.values.len(), 1);
         assert_eq!(snapshot.values[0].component_id, "api-gateway");
@@ -478,5 +485,29 @@ mod tests {
         assert_eq!(inventory.dependencies[0].from, "api-gateway");
         assert_eq!(inventory.dependencies[0].to, "component-catalog");
         assert_eq!(inventory.dependencies[0].label.as_deref(), Some("queries"));
+    }
+
+    fn wait_for_metric_snapshot(
+        registry: &CutawayRegistry,
+        component_ids: &[crate::ComponentId],
+        metric_ids: &[crate::MetricId],
+        ready: impl Fn(&MetricSnapshot) -> bool,
+    ) -> MetricSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(1);
+
+        loop {
+            let snapshot = registry.metric_snapshot(component_ids, metric_ids);
+
+            if ready(&snapshot) {
+                return snapshot;
+            }
+
+            assert!(
+                Instant::now() < deadline,
+                "metric worker did not apply updates before timeout"
+            );
+
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 }

@@ -164,6 +164,8 @@ Clients should prefer sending `componentIds` or `metricIds` so the server does n
 
 The service returns cached current values that were last written through Cutaway's metric update API.
 The request does not execute metric collection logic synchronously.
+Metric updates are applied by a background worker, so reads are eventually consistent.
+Immediately reading metric values after dropping a metrics update guard may return the previous value until the worker has drained the queued update.
 
 ```json
 {

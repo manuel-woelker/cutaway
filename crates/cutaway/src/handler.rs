@@ -104,6 +104,9 @@ fn fallback_internal_error_body(error: serde_json::Error) -> HttpResult {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use serde_json::json;
 
     use crate::registry::CutawayRegistry;
@@ -141,12 +144,9 @@ mod tests {
     fn returns_current_metric_values() {
         let handler = Handler::with_registry(sample_registry());
 
-        let result = handler.handle(HttpRequest {
-            method: "POST",
-            body: r#"{"type":"getMetricValues","componentIds":["api-gateway"]}"#,
+        let body = wait_for_metric_response(&handler, |body| {
+            body["data"]["values"].as_array().unwrap().len() == 1
         });
-
-        let body: serde_json::Value = serde_json::from_str(&result.body).unwrap();
 
         assert_eq!(body["error"], serde_json::Value::Null);
         assert_eq!(body["data"]["values"].as_array().unwrap().len(), 1);
@@ -283,5 +283,31 @@ mod tests {
         drop(metrics);
 
         registry
+    }
+
+    fn wait_for_metric_response(
+        handler: &Handler,
+        ready: impl Fn(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(1);
+
+        loop {
+            let result = handler.handle(HttpRequest {
+                method: "POST",
+                body: r#"{"type":"getMetricValues","componentIds":["api-gateway"]}"#,
+            });
+            let body: serde_json::Value = serde_json::from_str(&result.body).unwrap();
+
+            if ready(&body) {
+                return body;
+            }
+
+            assert!(
+                Instant::now() < deadline,
+                "metric worker did not apply updates before timeout"
+            );
+
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 }
