@@ -21,6 +21,11 @@ impl IdString {
             Self::Shared(value) => value.as_str(),
         }
     }
+
+    /// Generates a fresh KSUID-backed identifier.
+    pub fn generate() -> Self {
+        ksuid::Ksuid::generate().into()
+    }
 }
 
 impl From<&'static str> for IdString {
@@ -38,6 +43,12 @@ impl From<Arc<String>> for IdString {
 impl From<String> for IdString {
     fn from(value: String) -> Self {
         Self::Shared(Arc::new(value))
+    }
+}
+
+impl From<ksuid::Ksuid> for IdString {
+    fn from(value: ksuid::Ksuid) -> Self {
+        value.to_base62().into()
     }
 }
 
@@ -112,5 +123,22 @@ mod tests {
         let id = IdString::from("api-gateway");
 
         assert_eq!(serde_json::to_string(&id).unwrap(), r#""api-gateway""#);
+    }
+
+    #[test]
+    fn accepts_ksuids() {
+        let ksuid = ksuid::Ksuid::new(0, [1; 16]);
+        let id = IdString::from(ksuid);
+
+        assert_eq!(id.as_str(), ksuid.to_base62());
+    }
+
+    #[test]
+    fn generates_ksuid_backed_strings() {
+        let first = IdString::generate();
+        let second = IdString::generate();
+
+        assert_eq!(first.as_str().len(), 27);
+        assert_ne!(first, second);
     }
 }

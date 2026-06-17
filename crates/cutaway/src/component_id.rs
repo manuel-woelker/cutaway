@@ -15,6 +15,11 @@ impl ComponentId {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
+
+    /// Generates a fresh KSUID-backed component ID.
+    pub fn generate() -> Self {
+        Self(IdString::generate())
+    }
 }
 
 impl From<&'static str> for ComponentId {
@@ -38,6 +43,12 @@ impl From<String> for ComponentId {
 impl From<IdString> for ComponentId {
     fn from(value: IdString) -> Self {
         Self(value)
+    }
+}
+
+impl From<ksuid::Ksuid> for ComponentId {
+    fn from(value: ksuid::Ksuid) -> Self {
+        Self(IdString::from(value))
     }
 }
 
@@ -92,5 +103,22 @@ mod tests {
         let id = ComponentId::from("api-gateway");
 
         assert_eq!(serde_json::to_string(&id).unwrap(), r#""api-gateway""#);
+    }
+
+    #[test]
+    fn accepts_ksuids() {
+        let ksuid = ksuid::Ksuid::new(0, [1; 16]);
+        let id = ComponentId::from(ksuid);
+
+        assert_eq!(id.as_str(), ksuid.to_base62());
+    }
+
+    #[test]
+    fn generates_ksuid_backed_component_ids() {
+        let first = ComponentId::generate();
+        let second = ComponentId::generate();
+
+        assert_eq!(first.as_str().len(), 27);
+        assert_ne!(first, second);
     }
 }

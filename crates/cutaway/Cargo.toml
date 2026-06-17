@@ -23,6 +23,7 @@ default = ["server"]
 server = ["dep:tiny_http"]
 
 [dependencies]
+ksuid = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
