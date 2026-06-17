@@ -1,4 +1,5 @@
 /target
+# Always ignore this generated bundle. CI builds it before Rust/Cargo commands.
 /crates/cutaway/ui/dist
 /ui/node_modules
 /ui/dist
