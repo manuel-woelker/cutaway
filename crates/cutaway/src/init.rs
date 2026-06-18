@@ -71,10 +71,12 @@ impl CutawayBuilder {
             .transpose()?;
 
         let cutaway = Cutaway {
-            registry,
-            periodic_tasks: Arc::new(ParkingMutex::new(Vec::new())),
-            #[cfg(feature = "server")]
-            http_server,
+            inner: Arc::new(CutawayInner {
+                registry,
+                periodic_tasks: ParkingMutex::new(Vec::new()),
+                #[cfg(feature = "server")]
+                http_server: ParkingMutex::new(http_server),
+            }),
         };
 
         if self.register_self {
@@ -86,22 +88,27 @@ impl CutawayBuilder {
 }
 
 /// Initialized Cutaway runtime.
+#[derive(Clone)]
 pub struct Cutaway {
+    inner: Arc<CutawayInner>,
+}
+
+struct CutawayInner {
     registry: CutawayRegistry,
-    periodic_tasks: Arc<ParkingMutex<Vec<CutawayPeriodicTask>>>,
+    periodic_tasks: ParkingMutex<Vec<CutawayPeriodicTask>>,
     #[cfg(feature = "server")]
-    http_server: Option<CutawayHttpServer>,
+    http_server: ParkingMutex<Option<CutawayHttpServer>>,
 }
 
 impl Cutaway {
     /// Registers a component in the runtime registry.
     pub fn register_component<R>(&self, f: impl FnOnce(&mut ComponentDescription) -> R) -> R {
-        self.registry.register_component(f)
+        self.inner.registry.register_component(f)
     }
 
     /// Returns a guard for batching metric value updates.
     pub fn update_metrics(&self) -> crate::MetricsUpdate {
-        self.registry.update_metrics()
+        self.inner.registry.update_metrics()
     }
 
     /// Runs a periodic task until the Cutaway runtime is dropped.
@@ -125,7 +132,7 @@ impl Cutaway {
             }
         });
 
-        self.periodic_tasks.lock().push(CutawayPeriodicTask {
+        self.inner.periodic_tasks.lock().push(CutawayPeriodicTask {
             stop,
             thread: Some(thread),
         });
@@ -133,12 +140,12 @@ impl Cutaway {
 
     /// Registers a dependency edge in the runtime registry.
     pub fn register_dependency(&self, f: impl FnOnce(&mut DependencyDescription)) {
-        self.registry.register_dependency(f);
+        self.inner.registry.register_dependency(f);
     }
 
     /// Returns the registry used by the runtime.
     pub fn registry(&self) -> CutawayRegistry {
-        self.registry.clone()
+        self.inner.registry.clone()
     }
 
     fn register_self_components(&self) {
@@ -186,7 +193,8 @@ impl Cutaway {
                 metric.set_unit("events");
             })
         });
-        self.registry
+        self.inner
+            .registry
             .set_dropped_metric_events_metric(dropped_metric_events);
 
         self.register_dependency(|dependency| {
@@ -214,7 +222,7 @@ impl Cutaway {
                 })
             });
 
-            if let Some(http_server) = self.http_server.as_ref() {
+            if let Some(http_server) = self.inner.http_server.lock().as_ref() {
                 http_server.set_request_count_metric(request_count);
             }
 
@@ -235,15 +243,17 @@ impl Cutaway {
     /// Returns the bound HTTP server address when the server is enabled.
     #[cfg(feature = "server")]
     pub fn http_server_address(&self) -> Option<SocketAddr> {
-        self.http_server
+        self.inner
+            .http_server
+            .lock()
             .as_ref()
             .and_then(CutawayHttpServer::address)
     }
 
     /// Waits for the background HTTP server thread to exit.
     #[cfg(feature = "server")]
-    pub fn wait_for_http_server(mut self) -> Result<(), CutawayInitError> {
-        let Some(http_server) = self.http_server.take() else {
+    pub fn wait_for_http_server(self) -> Result<(), CutawayInitError> {
+        let Some(http_server) = self.inner.http_server.lock().take() else {
             return Ok(());
         };
 
@@ -251,7 +261,7 @@ impl Cutaway {
     }
 }
 
-impl Drop for Cutaway {
+impl Drop for CutawayInner {
     fn drop(&mut self) {
         for mut task in self.periodic_tasks.lock().drain(..) {
             let (lock, cvar) = &*task.stop;
@@ -382,6 +392,23 @@ mod tests {
         });
 
         let inventory = registry.component_inventory("test", false, true, false);
+
+        assert_eq!(inventory.components[0].id, "component-catalog");
+    }
+
+    #[test]
+    fn cloned_runtime_handles_share_inner_state() {
+        let runtime = init().start().unwrap();
+        let cloned = runtime.clone();
+
+        cloned.register_component(|component| {
+            component.set_id("component-catalog");
+            component.set_name("Component Catalog");
+        });
+
+        let inventory = runtime
+            .registry()
+            .component_inventory("test", false, true, false);
 
         assert_eq!(inventory.components[0].id, "component-catalog");
     }
