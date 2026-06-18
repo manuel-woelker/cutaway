@@ -253,7 +253,9 @@ marker path {
   background: #a86c1f;
 }
 
-.metric-values {
+.metric-values,
+.task-definitions,
+.task-executions {
   display: grid;
   gap: 12px;
   margin-top: 22px;
@@ -341,6 +343,105 @@ marker path {
 
 .metric-values dd strong {
   font-weight: 850;
+}
+
+.task-definitions dl,
+.execution-fields {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #e0e6ed;
+  border-radius: 6px;
+}
+
+.task-definitions dl > div,
+.execution-fields > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.2fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 10px;
+}
+
+.task-definitions dl > div:nth-child(odd),
+.execution-fields > div:nth-child(odd) {
+  background: #f8fafc;
+}
+
+.task-definitions dl > div:nth-child(even),
+.execution-fields > div:nth-child(even) {
+  background: #ffffff;
+}
+
+.task-definitions dt,
+.execution-fields dt {
+  color: #627086;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.task-definitions dd,
+.execution-fields dd {
+  min-width: 0;
+  margin: 0;
+  color: #1d2a39;
+  font-size: 0.82rem;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.task-executions article {
+  display: grid;
+  gap: 10px;
+  border: 1px solid #e0e6ed;
+  border-radius: 6px;
+  padding: 10px;
+  background: #fbfcfd;
+}
+
+.execution-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.execution-summary strong {
+  color: #18212f;
+  font-size: 0.86rem;
+}
+
+.execution-summary span {
+  color: #435163;
+  font-size: 0.74rem;
+  font-weight: 750;
+  text-transform: uppercase;
+}
+
+.task-executions ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.task-executions li {
+  color: #667487;
+  font-size: 0.78rem;
+}
+
+.task-executions li span {
+  color: #2d3b4d;
+  font-weight: 750;
+}
+
+.task-executions li p {
+  margin: 2px 0 0;
+  color: #4f5f70;
+  font-size: 0.8rem;
+  line-height: 1.35;
 }
 
 .configuration {

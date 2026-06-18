@@ -24,6 +24,44 @@ export type MetricSnapshot = {
   values: MetricSample[];
 };
 
+/** Static metadata for a task exposed by a component. */
+export type TaskDefinition = {
+  id: string;
+  componentId: string;
+  label: string;
+  description: string;
+};
+
+/** Outcome recorded for a task execution. */
+export type TaskExecutionOutcome = "success" | "failure" | "cancelled";
+
+/** Event generated during a task execution. */
+export type TaskExecutionEvent = {
+  timestamp: number;
+  eventType: "started" | "message" | "progress" | "finished";
+  message?: string;
+  fields?: Record<string, string>;
+};
+
+/** One concrete execution of a task. */
+export type TaskExecution = {
+  id: string;
+  taskId: string;
+  componentId: string;
+  startedAt: number;
+  finishedAt?: number;
+  parameters?: Record<string, string>;
+  events?: TaskExecutionEvent[];
+  outcome?: TaskExecutionOutcome;
+  result?: Record<string, string>;
+};
+
+/** Recent task executions returned by the Cutaway service. */
+export type TaskExecutionSnapshot = {
+  generatedAt: number;
+  executions: TaskExecution[];
+};
+
 /** Component node returned by the inventory API. */
 export type InventoryComponent = {
   id: string;
@@ -35,6 +73,7 @@ export type InventoryComponent = {
     level?: number;
   };
   metrics?: MetricDefinition[];
+  tasks?: TaskDefinition[];
   configuration?: Record<string, string>;
   keyConfiguration?: Record<string, string>;
 };

@@ -364,7 +364,9 @@ mod tests {
             component.set_name("API Gateway");
         });
 
-        let inventory = runtime.registry().component_inventory("test", false, false);
+        let inventory = runtime
+            .registry()
+            .component_inventory("test", false, true, false);
 
         assert_eq!(inventory.components[0].id, "api-gateway");
     }
@@ -379,7 +381,7 @@ mod tests {
             component.set_name("Component Catalog");
         });
 
-        let inventory = registry.component_inventory("test", false, false);
+        let inventory = registry.component_inventory("test", false, true, false);
 
         assert_eq!(inventory.components[0].id, "component-catalog");
     }
@@ -387,7 +389,9 @@ mod tests {
     #[test]
     fn register_self_adds_cutaway_and_registry_components() {
         let runtime = init().register_self().start().unwrap();
-        let inventory = runtime.registry().component_inventory("test", true, true);
+        let inventory = runtime
+            .registry()
+            .component_inventory("test", true, true, true);
         let component_ids: Vec<_> = inventory
             .components
             .iter()
@@ -548,7 +552,9 @@ mod tests {
             let address = runtime
                 .http_server_address()
                 .expect("HTTP server should have a socket address");
-            let inventory = runtime.registry().component_inventory("test", true, true);
+            let inventory = runtime
+                .registry()
+                .component_inventory("test", true, true, true);
             let server = inventory
                 .components
                 .iter()

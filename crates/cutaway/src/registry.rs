@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 
+use crate::TaskExecutionSnapshotList;
 use crate::component::Component;
 use crate::component_dependency::ComponentDependency;
 use crate::component_id::ComponentId;
@@ -13,12 +14,18 @@ use crate::metric_handle::MetricHandle;
 use crate::metric_id::MetricId;
 use crate::metric_snapshot::MetricSnapshot;
 use crate::metric_value_store::{MetricValueRef, MetricValueStore, MetricsUpdate};
+use crate::task_definition::TaskDefinition;
+use crate::task_execution::TaskExecutionOutcome;
+use crate::task_execution_store::TaskExecutionStore;
+use crate::task_handle::TaskHandle;
+use crate::task_id::TaskId;
 
 /// Shared registry for components discovered or declared by an embedding application.
 #[derive(Clone, Default)]
 pub struct CutawayRegistry {
     inner: Arc<RwLock<CutawayRegistryInner>>,
     metrics: MetricValueStore,
+    task_executions: TaskExecutionStore,
 }
 
 #[derive(Default)]
@@ -37,9 +44,11 @@ pub struct ComponentDescription {
     tags: Vec<String>,
     level: Option<u32>,
     metrics: Vec<MetricDescription>,
+    tasks: Vec<TaskDescription>,
     configuration: BTreeMap<String, String>,
     key_configuration: BTreeMap<String, String>,
     metric_values: MetricValueStore,
+    task_executions: TaskExecutionStore,
 }
 
 impl ComponentDescription {
@@ -87,6 +96,28 @@ impl ComponentDescription {
         handle
     }
 
+    /// Registers task metadata and returns a handle for beginning executions.
+    pub fn register_task(&mut self, f: impl FnOnce(&mut TaskDescription)) -> TaskHandle {
+        let mut task = TaskDescription::default();
+
+        f(&mut task);
+
+        if task.id.is_none() {
+            task.id = Some(TaskId::generate());
+        }
+
+        let task_id = task.id.clone().expect("task ID should be assigned");
+        self.tasks.push(task);
+
+        TaskHandle::new(
+            task_id,
+            self.id
+                .clone()
+                .unwrap_or_else(|| ComponentId::from("unassigned-component")),
+            self.task_executions.clone(),
+        )
+    }
+
     /// Adds a non-secret configuration value.
     pub fn set_configuration(&mut self, key: impl Into<String>, value: impl Into<String>) {
         self.configuration.insert(key.into(), value.into());
@@ -99,6 +130,31 @@ impl ComponentDescription {
 
         self.configuration.insert(key.clone(), value.clone());
         self.key_configuration.insert(key, value);
+    }
+}
+
+/// Mutable task description used while registering a component task.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct TaskDescription {
+    id: Option<TaskId>,
+    label: Option<String>,
+    description: Option<String>,
+}
+
+impl TaskDescription {
+    /// Sets the stable task identifier.
+    pub fn set_id(&mut self, id: impl Into<TaskId>) {
+        self.id = Some(id.into());
+    }
+
+    /// Sets the human-readable task label.
+    pub fn set_label(&mut self, label: impl Into<String>) {
+        self.label = Some(label.into());
+    }
+
+    /// Sets a short human-readable task description.
+    pub fn set_description(&mut self, description: impl Into<String>) {
+        self.description = Some(description.into());
     }
 }
 
@@ -176,6 +232,7 @@ impl CutawayRegistry {
     pub fn register_component<R>(&self, f: impl FnOnce(&mut ComponentDescription) -> R) -> R {
         let mut component = ComponentDescription {
             metric_values: self.metrics.clone(),
+            task_executions: self.task_executions.clone(),
             ..ComponentDescription::default()
         };
         let result = f(&mut component);
@@ -195,6 +252,7 @@ impl CutawayRegistry {
         &self,
         environment: impl Into<String>,
         include_metrics: bool,
+        include_tasks: bool,
         include_configuration: bool,
     ) -> ComponentInventory {
         let inner = self.inner.read();
@@ -204,7 +262,7 @@ impl CutawayRegistry {
             .iter()
             .enumerate()
             .map(|(index, component)| {
-                component.to_component(index, include_metrics, include_configuration)
+                component.to_component(index, include_metrics, include_tasks, include_configuration)
             })
             .collect();
 
@@ -246,6 +304,18 @@ impl CutawayRegistry {
 
         self.metrics.snapshot(&refs)
     }
+
+    /// Creates a serializable snapshot of task executions.
+    pub fn task_execution_snapshot(
+        &self,
+        component_ids: &[ComponentId],
+        task_ids: &[TaskId],
+        outcome: Option<TaskExecutionOutcome>,
+        limit: Option<usize>,
+    ) -> TaskExecutionSnapshotList {
+        self.task_executions
+            .snapshot(component_ids, task_ids, outcome, limit)
+    }
 }
 
 impl ComponentDescription {
@@ -253,6 +323,7 @@ impl ComponentDescription {
         &self,
         index: usize,
         include_metrics: bool,
+        include_tasks: bool,
         include_configuration: bool,
     ) -> Component {
         let id = self
@@ -273,8 +344,11 @@ impl ComponentDescription {
                 .level
                 .map(|level| ComponentLayoutHints { level: Some(level) }),
             metrics: include_metrics
-                .then(|| self.metric_definitions(id, index))
+                .then(|| self.metric_definitions(id.clone(), index))
                 .filter(|metrics| !metrics.is_empty()),
+            tasks: include_tasks
+                .then(|| self.task_definitions(id, index))
+                .filter(|tasks| !tasks.is_empty()),
             configuration: include_configuration
                 .then(|| self.configuration.clone())
                 .filter(|configuration| !configuration.is_empty()),
@@ -297,6 +371,20 @@ impl ComponentDescription {
             })
             .collect()
     }
+
+    fn task_definitions(
+        &self,
+        component_id: ComponentId,
+        component_index: usize,
+    ) -> Vec<TaskDefinition> {
+        self.tasks
+            .iter()
+            .enumerate()
+            .map(|(task_index, task)| {
+                task.to_definition(component_id.clone(), component_index, task_index)
+            })
+            .collect()
+    }
 }
 
 impl DependencyDescription {
@@ -306,6 +394,28 @@ impl DependencyDescription {
             to: self.to.clone()?,
             label: self.label.clone(),
         })
+    }
+}
+
+impl TaskDescription {
+    fn to_definition(
+        &self,
+        component_id: ComponentId,
+        component_index: usize,
+        task_index: usize,
+    ) -> TaskDefinition {
+        TaskDefinition {
+            id: self
+                .id
+                .clone()
+                .unwrap_or_else(|| format!("component-{component_index}.task-{task_index}").into()),
+            component_id,
+            label: self
+                .label
+                .clone()
+                .unwrap_or_else(|| "Unnamed Task".to_string()),
+            description: self.description.clone().unwrap_or_default(),
+        }
     }
 }
 
@@ -415,7 +525,7 @@ mod tests {
 
         registry.update_metrics().set(&latency, 18.0);
 
-        let inventory = registry.component_inventory("local", true, true);
+        let inventory = registry.component_inventory("local", true, true, true);
 
         assert_eq!(inventory.environment, "local");
         assert_eq!(inventory.components[0].id, "api-gateway");
@@ -476,6 +586,43 @@ mod tests {
     }
 
     #[test]
+    fn creates_inventory_from_registered_tasks() {
+        let registry = CutawayRegistry::default();
+
+        let task = registry.register_component(|component| {
+            component.set_id("api-gateway");
+            component.set_name("API Gateway");
+
+            component.register_task(|task| {
+                task.set_id("api-gateway.http.request");
+                task.set_label("HTTP request");
+                task.set_description("Handles one inbound HTTP request.");
+            })
+        });
+
+        let inventory = registry.component_inventory("local", true, true, true);
+        let tasks = inventory.components[0].tasks.as_ref().unwrap();
+
+        assert_eq!(tasks[0].id, "api-gateway.http.request");
+        assert_eq!(tasks[0].component_id, "api-gateway");
+        assert_eq!(tasks[0].label, "HTTP request");
+
+        let mut execution = task.begin_execution();
+        execution.set_parameter("method", "GET");
+        execution.set_result("http.status", "200");
+        execution.finish_success();
+
+        let executions = registry.task_execution_snapshot(&["api-gateway".into()], &[], None, None);
+
+        assert_eq!(executions.executions.len(), 1);
+        assert_eq!(executions.executions[0].task_id, "api-gateway.http.request");
+        assert_eq!(
+            executions.executions[0].outcome,
+            Some(crate::TaskExecutionOutcome::Success)
+        );
+    }
+
+    #[test]
     fn creates_inventory_from_registered_dependencies() {
         let registry = CutawayRegistry::default();
 
@@ -485,7 +632,7 @@ mod tests {
             dependency.set_label("queries");
         });
 
-        let inventory = registry.component_inventory("local", true, true);
+        let inventory = registry.component_inventory("local", true, true, true);
 
         assert_eq!(inventory.dependencies[0].from, "api-gateway");
         assert_eq!(inventory.dependencies[0].to, "component-catalog");

@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { componentWithMetrics, inventory } from "../test/fixtures";
+import { componentWithMetrics, componentWithTasks, inventory } from "../test/fixtures";
 import { InventoryWorkspace } from "./InventoryWorkspace";
 
 describe("InventoryWorkspace", () => {
@@ -77,6 +77,51 @@ describe("InventoryWorkspace", () => {
         type: "getMetricValues",
         componentIds: ["api-gateway"],
         metricIds: [],
+      }),
+    });
+  });
+
+  it("loads task executions on demand for the selected component", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      json: async () => ({
+        error: null,
+        data: {
+          generatedAt: 1760000000000,
+          executions: [
+            {
+              id: "exec-1",
+              taskId: "api-gateway.http.request",
+              componentId: "api-gateway",
+              startedAt: 1760000000000,
+              outcome: "success",
+            },
+          ],
+        },
+      }),
+    } as Response);
+
+    render(() =>
+      <InventoryWorkspace
+        inventory={inventory({
+          components: [componentWithTasks()],
+          dependencies: [],
+        })}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("success")).toBeInTheDocument());
+
+    expect(fetchMock).toHaveBeenCalledWith("/cutaway", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "getTaskExecutions",
+        componentIds: ["api-gateway"],
+        taskIds: [],
+        outcome: undefined,
+        limit: 10,
       }),
     });
   });

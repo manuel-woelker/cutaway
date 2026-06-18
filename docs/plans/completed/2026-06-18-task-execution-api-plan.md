@@ -216,37 +216,39 @@ The UI should initially display:
 
 Avoid putting task executions directly on graph nodes in the first version unless there is a small high-signal count, such as active executions.
 
-# What should the implementation plan cover later?
+# What implementation choices were made?
 
-The follow-up implementation plan should decide:
+The implementation uses a direct in-process task execution store protected by a lock.
+Task execution updates do not use the metrics channel.
+That keeps the first version straightforward and preserves the user-facing API shape for a later internal storage change.
 
-- how task definitions are stored in the registry
-- how execution handles are allocated
-- whether execution updates use a background channel like metrics
-- retention limits for completed executions
-- whether active executions are always retained until completion
-- HTTP request/response structs
-- UI state and filtering
-- tests for dropped or unfinished executions
+Implemented choices:
 
-This plan intentionally does not choose those internals.
-The goal is to settle the user-facing model before locking in storage or transport mechanics.
+- task definitions are stored with component descriptions in the registry
+- task handles carry the task ID, component ID, and shared execution store
+- `begin_execution()` creates a `TaskExecution` record immediately
+- unfinished dropped executions are marked `cancelled`
+- `getTaskExecutions` retrieves active and recent executions with filters
+- the UI displays task definitions and recent task executions in the selected component details panel
+
+Retention remains simple in the first implementation: executions are retained in memory for the lifetime of the registry.
+Bounded retention can be added later without changing the public task handle API.
 
 # What checklist should guide the first implementation?
 
-- [ ] Add task ID and task execution ID newtypes.
-- [ ] Add task definition builder API on component registration.
-- [ ] Make task handles cloneable and store the minimal shared execution context needed for `begin_execution()`.
-- [ ] Add task execution handle API for parameters, events, outcome, and result.
-- [ ] Add examples showing explicit start/finish usage.
-- [ ] Decide and document drop behavior for unfinished task executions.
-- [ ] Add inventory representation for task definitions.
-- [ ] Add retrieval representation for active/recent task executions.
-- [ ] Add HTTP API documentation for task definitions and executions.
-- [ ] Add UI display for task definitions in component details.
-- [ ] Add UI display for selected task execution details.
-- [ ] Add tests for successful, failed, and unfinished executions.
-- [ ] Run `nao check`.
+- [x] Add task ID and task execution ID newtypes.
+- [x] Add task definition builder API on component registration.
+- [x] Make task handles cloneable and store the minimal shared execution context needed for `begin_execution()`.
+- [x] Add task execution handle API for parameters, events, outcome, and result.
+- [x] Add examples showing explicit start/finish usage.
+- [x] Decide and document drop behavior for unfinished task executions.
+- [x] Add inventory representation for task definitions.
+- [x] Add retrieval representation for active/recent task executions.
+- [x] Add HTTP API documentation for task definitions and executions.
+- [x] Add UI display for task definitions in component details.
+- [x] Add UI display for selected task execution details.
+- [x] Add tests for successful, failed, and unfinished executions.
+- [x] Run `nao check`.
 
 # What assumptions and open questions remain?
 
@@ -254,9 +256,9 @@ The goal is to settle the user-facing model before locking in storage or transpo
 - Parameters, events, and results are non-secret summaries.
 - The first result representation can be string key-value pairs.
 - The first UI can focus on selected-component details rather than graph-wide task visualization.
-- Retention behavior is unresolved and should be decided during implementation.
-- It is unresolved whether task execution updates should use a bounded channel, direct locks, or a separate worker.
-- It is unresolved whether unfinished dropped executions should become `cancelled` or `failure`.
+- Retention is currently in-memory for the registry lifetime.
+- Task execution updates currently use a direct lock-protected store.
+- Unfinished dropped executions become `cancelled`.
 
 # How should this be verified?
 

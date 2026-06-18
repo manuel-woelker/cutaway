@@ -27,6 +27,7 @@ Send a `getComponentInventory` request:
   "type": "getComponentInventory",
   "environment": "staging",
   "includeMetrics": true,
+  "includeTasks": true,
   "includeConfiguration": false
 }
 ```
@@ -41,6 +42,7 @@ The response includes components, dependency edges, and metadata describing when
 | `type` | string | Yes | Request discriminator. Use `getComponentInventory` for this operation. |
 | `environment` | string | No | Filters the inventory to one environment, such as `local`, `staging`, or `production`. |
 | `includeMetrics` | boolean | No | Includes metric definitions when available. Defaults to `true`. |
+| `includeTasks` | boolean | No | Includes task definitions when available. Defaults to `true`. |
 | `includeConfiguration` | boolean | No | Includes non-secret configuration summaries when available. Defaults to `false`. |
 
 # How are successful responses represented?
@@ -79,6 +81,14 @@ Successful responses have `error: null` and a `data` object.
             "label": "Traffic",
             "description": "Requests handled per minute.",
             "unit": "rpm"
+          }
+        ],
+        "tasks": [
+          {
+            "id": "api-gateway.http.request",
+            "componentId": "api-gateway",
+            "label": "HTTP request",
+            "description": "Handles one inbound HTTP request."
           }
         ],
         "configuration": {
@@ -129,6 +139,7 @@ Successful responses have `error: null` and a `data` object.
 | `tags` | string[] | No | Labels for filtering and grouping. |
 | `layoutHints` | object | No | Optional graph layout guidance. |
 | `metrics` | object[] | No | Metric definitions. Present when `includeMetrics=true` and definitions are available. |
+| `tasks` | object[] | No | Task definitions. Present when `includeTasks=true` and definitions are available. |
 | `configuration` | object | No | Non-secret configuration summary. Present when `includeConfiguration=true` and data is available. |
 
 # What layout hints can a component have?
@@ -204,6 +215,86 @@ If the queue is full, Cutaway drops the queued update batch and reports that thr
 | `componentId` | string | Yes | Component that owns the metric. |
 | `value` | number | Yes | Latest current value. |
 | `updatedAt` | number | Yes | Unix epoch milliseconds when Cutaway recorded the value. |
+
+# How does a client retrieve task executions?
+
+Send a `getTaskExecutions` request:
+
+```json
+{
+  "type": "getTaskExecutions",
+  "componentIds": ["api-gateway"],
+  "taskIds": [],
+  "limit": 10
+}
+```
+
+All filters are optional.
+Clients should prefer sending `componentIds` or `taskIds` so the server does not need to return every retained execution.
+
+```json
+{
+  "error": null,
+  "data": {
+    "generatedAt": 1781712000000,
+    "executions": [
+      {
+        "id": "35G7u3M7r6vS8JvP8x6k7bQ9a0b",
+        "taskId": "api-gateway.http.request",
+        "componentId": "api-gateway",
+        "startedAt": 1781711999000,
+        "finishedAt": 1781711999042,
+        "parameters": {
+          "method": "GET",
+          "path": "/catalog"
+        },
+        "events": [
+          {
+            "timestamp": 1781711999000,
+            "eventType": "started"
+          },
+          {
+            "timestamp": 1781711999010,
+            "eventType": "message",
+            "message": "Routing request to component catalog."
+          },
+          {
+            "timestamp": 1781711999042,
+            "eventType": "finished"
+          }
+        ],
+        "outcome": "success",
+        "result": {
+          "http.status": "200"
+        }
+      }
+    ]
+  }
+}
+```
+
+# What fields does a task definition have?
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | Yes | Stable task identifier. |
+| `componentId` | string | Yes | Component that owns this task. |
+| `label` | string | Yes | Human-readable display label. |
+| `description` | string | Yes | Short explanation of what the task represents. |
+
+# What fields does a task execution have?
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | Yes | Stable identifier for this execution instance. |
+| `taskId` | string | Yes | Task definition this execution belongs to. |
+| `componentId` | string | Yes | Component that owns the task. |
+| `startedAt` | number | Yes | Unix epoch milliseconds when the execution started. |
+| `finishedAt` | number | No | Unix epoch milliseconds when the execution finished. |
+| `parameters` | object | No | Non-secret execution parameters. |
+| `events` | object[] | No | Timestamped execution events. |
+| `outcome` | string | No | `success`, `failure`, or `cancelled`. Omitted for running executions. |
+| `result` | object | No | Small non-secret result values, such as `http.status`. |
 
 # How are errors represented?
 

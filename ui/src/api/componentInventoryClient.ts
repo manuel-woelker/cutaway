@@ -2,6 +2,8 @@ import type {
   ApiResponse,
   ComponentInventory,
   MetricSnapshot,
+  TaskExecutionOutcome,
+  TaskExecutionSnapshot,
 } from "../types/componentInventory";
 
 /** Fetches the current component inventory through the Cutaway HTTP API. */
@@ -15,6 +17,7 @@ export async function fetchComponentInventory(): Promise<ComponentInventory> {
       type: "getComponentInventory",
       environment: "local",
       includeMetrics: true,
+      includeTasks: true,
       includeConfiguration: true,
     }),
   });
@@ -27,6 +30,44 @@ export async function fetchComponentInventory(): Promise<ComponentInventory> {
 
   if (!payload.data) {
     throw new Error("Inventory response did not include data");
+  }
+
+  return payload.data;
+}
+
+type TaskExecutionFilters = {
+  componentIds?: string[];
+  taskIds?: string[];
+  outcome?: TaskExecutionOutcome;
+  limit?: number;
+};
+
+/** Fetches task executions through the Cutaway HTTP API. */
+export async function fetchTaskExecutions(
+  filters: TaskExecutionFilters = {},
+): Promise<TaskExecutionSnapshot> {
+  const response = await fetch("/cutaway", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      type: "getTaskExecutions",
+      componentIds: filters.componentIds ?? [],
+      taskIds: filters.taskIds ?? [],
+      outcome: filters.outcome,
+      limit: filters.limit,
+    }),
+  });
+
+  const payload = (await response.json()) as ApiResponse<TaskExecutionSnapshot>;
+
+  if (payload.error) {
+    throw new Error(payload.error.message);
+  }
+
+  if (!payload.data) {
+    throw new Error("Task executions response did not include data");
   }
 
   return payload.data;

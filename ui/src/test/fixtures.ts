@@ -40,6 +40,20 @@ export function componentWithMetrics(
   });
 }
 
+export function componentWithTasks(overrides: Partial<InventoryComponent> = {}): InventoryComponent {
+  return component({
+    tasks: [
+      {
+        id: "api-gateway.http.request",
+        componentId: "api-gateway",
+        label: "HTTP request",
+        description: "Handles one inbound HTTP request.",
+      },
+    ],
+    ...overrides,
+  });
+}
+
 export function dependency(overrides: Partial<InventoryDependency> = {}): InventoryDependency {
   return {
     from: "api-gateway",

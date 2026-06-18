@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { inventory } from "../test/fixtures";
-import { fetchComponentInventory, fetchMetricValues } from "./componentInventoryClient";
+import {
+  fetchComponentInventory,
+  fetchMetricValues,
+  fetchTaskExecutions,
+} from "./componentInventoryClient";
 
 describe("fetchComponentInventory", () => {
   afterEach(() => {
@@ -26,6 +30,7 @@ describe("fetchComponentInventory", () => {
         type: "getComponentInventory",
         environment: "local",
         includeMetrics: true,
+        includeTasks: true,
         includeConfiguration: true,
       }),
     });
@@ -52,6 +57,61 @@ describe("fetchComponentInventory", () => {
     await expect(fetchComponentInventory()).rejects.toThrow(
       "Inventory response did not include data",
     );
+  });
+});
+
+describe("fetchTaskExecutions", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("posts filtered task execution requests and returns response data", async () => {
+    const data = {
+      generatedAt: 1760000000000,
+      executions: [
+        {
+          id: "exec-1",
+          taskId: "api-gateway.http.request",
+          componentId: "api-gateway",
+          startedAt: 1760000000000,
+          outcome: "success" as const,
+        },
+      ],
+    };
+    const fetchMock = mockFetch({
+      error: null,
+      data,
+    });
+
+    await expect(
+      fetchTaskExecutions({ componentIds: ["api-gateway"], limit: 10 }),
+    ).resolves.toEqual(data);
+
+    expect(fetchMock).toHaveBeenCalledWith("/cutaway", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "getTaskExecutions",
+        componentIds: ["api-gateway"],
+        taskIds: [],
+        outcome: undefined,
+        limit: 10,
+      }),
+    });
+  });
+
+  it("throws when task execution responses contain an error", async () => {
+    mockFetch({
+      error: {
+        code: "invalid_request",
+        message: "invalid task request",
+      },
+      data: null,
+    });
+
+    await expect(fetchTaskExecutions()).rejects.toThrow("invalid task request");
   });
 });
 

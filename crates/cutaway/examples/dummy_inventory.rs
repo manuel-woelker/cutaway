@@ -195,6 +195,7 @@ struct DummyMetricHandles {
     latency: cutaway::MetricHandle,
     requests: cutaway::MetricHandle,
     error_rate: cutaway::MetricHandle,
+    inspect_task: cutaway::TaskHandle,
     base_latency_ms: u32,
     base_requests_per_minute: u32,
     base_error_rate: f32,
@@ -228,6 +229,11 @@ fn register_component(cutaway: &cutaway::Cutaway, dummy: DummyComponent) -> Dumm
             metric.set_description("Percentage of requests that failed.");
             metric.set_unit("%");
         });
+        let inspect_task = component.register_task(|task| {
+            task.set_id(format!("{}.inspect", dummy.id));
+            task.set_label("Inspect component");
+            task.set_description("Collects a fresh runtime snapshot for this component.");
+        });
         component.set_configuration("runtime", dummy.runtime);
         component.set_configuration("region", dummy.region);
 
@@ -235,6 +241,7 @@ fn register_component(cutaway: &cutaway::Cutaway, dummy: DummyComponent) -> Dumm
             latency,
             requests,
             error_rate,
+            inspect_task,
             base_latency_ms: dummy.latency_ms,
             base_requests_per_minute: dummy.requests_per_minute,
             base_error_rate: dummy.error_rate,
@@ -261,6 +268,14 @@ fn update_dummy_metrics(
             &component.error_rate,
             component.base_error_rate as f64 + drift * 0.01,
         );
+
+        if tick == 0 && index < 3 {
+            let mut execution = component.inspect_task.begin_execution();
+            execution.set_parameter("source", "dummy");
+            execution.message("Collected example runtime data.");
+            execution.set_result("components", "1");
+            execution.finish_success();
+        }
     }
 }
 

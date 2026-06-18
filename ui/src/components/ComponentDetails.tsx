@@ -1,7 +1,7 @@
 import { For, Show, createMemo } from "solid-js";
 
 import type { GraphNode } from "../graph/componentGraphModel";
-import type { MetricSample } from "../types/componentInventory";
+import type { MetricSample, TaskExecution } from "../types/componentInventory";
 import { statusLabels } from "./statusLabels";
 
 type ComponentDetailsProps = {
@@ -10,6 +10,10 @@ type ComponentDetailsProps = {
   metricsLoading?: boolean;
   metricsError?: string;
   onRefreshMetrics?: () => void;
+  taskExecutions?: TaskExecution[];
+  tasksLoading?: boolean;
+  tasksError?: string;
+  onRefreshTasks?: () => void;
 };
 
 /** Detail panel for the currently selected component. */
@@ -29,6 +33,8 @@ export function ComponentDetails(props: ComponentDetailsProps) {
       sample: valuesByMetricId.get(metric.id),
     }));
   });
+  const taskEntries = createMemo(() => props.component.tasks ?? []);
+  const executionEntries = createMemo(() => props.taskExecutions ?? []);
 
   return (
     <aside class="details-panel" aria-label="Selected component details">
@@ -75,6 +81,82 @@ export function ComponentDetails(props: ComponentDetailsProps) {
         </section>
       </Show>
 
+      <Show when={taskEntries().length > 0}>
+        <section class="task-definitions" aria-label="Component tasks">
+          <div class="section-heading-row">
+            <h3>Tasks</h3>
+            <button type="button" onClick={props.onRefreshTasks} disabled={props.tasksLoading}>
+              Refresh
+            </button>
+          </div>
+          <Show when={props.tasksError}>
+            {(error) => <p class="inline-error">{error()}</p>}
+          </Show>
+          <dl>
+            <For each={taskEntries()}>
+              {(task) => (
+                <div>
+                  <dt>{task.label}</dt>
+                  <dd>{task.description}</dd>
+                </div>
+              )}
+            </For>
+          </dl>
+        </section>
+      </Show>
+
+      <Show when={executionEntries().length > 0}>
+        <section class="task-executions" aria-label="Task executions">
+          <h3>Executions</h3>
+          <For each={executionEntries()}>
+            {(execution) => (
+              <article>
+                <div class="execution-summary">
+                  <strong>{taskLabel(props.component, execution.taskId)}</strong>
+                  <span>{execution.outcome ?? "running"}</span>
+                </div>
+                <Show when={Object.entries(execution.parameters ?? {}).length > 0}>
+                  <dl class="execution-fields">
+                    <For each={Object.entries(execution.parameters ?? {})}>
+                      {([key, value]) => (
+                        <div>
+                          <dt>{key}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      )}
+                    </For>
+                  </dl>
+                </Show>
+                <ol>
+                  <For each={execution.events ?? []}>
+                    {(event) => (
+                      <li>
+                        <span>{event.eventType}</span>
+                        <Show when={event.message}>
+                          {(message) => <p>{message()}</p>}
+                        </Show>
+                      </li>
+                    )}
+                  </For>
+                </ol>
+                <Show when={Object.entries(execution.result ?? {}).length > 0}>
+                  <dl class="execution-fields">
+                    <For each={Object.entries(execution.result ?? {})}>
+                      {([key, value]) => (
+                        <div>
+                          <dt>{key}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      )}
+                    </For>
+                  </dl>
+                </Show>
+              </article>
+            )}
+          </For>
+        </section>
+      </Show>
+
       <Show when={configurationEntries().length > 0}>
         <section class="configuration" aria-label="Component configuration">
           <h3>Configuration</h3>
@@ -98,4 +180,8 @@ function formatMetricValue(value: number): string {
   return Number.isInteger(value)
     ? value.toLocaleString()
     : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function taskLabel(component: GraphNode, taskId: string): string {
+  return component.tasks?.find((task) => task.id === taskId)?.label ?? taskId;
 }

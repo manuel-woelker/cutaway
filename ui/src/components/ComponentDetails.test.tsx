@@ -1,7 +1,7 @@
 import { render, screen } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 
-import { component, componentWithMetrics } from "../test/fixtures";
+import { component, componentWithMetrics, componentWithTasks } from "../test/fixtures";
 import type { GraphNode } from "../graph/componentGraphModel";
 import { ComponentDetails } from "./ComponentDetails";
 
@@ -54,6 +54,50 @@ describe("ComponentDetails", () => {
     expect(screen.getByText("eu-central-1")).toBeInTheDocument();
     expect(screen.getByText("runtime")).toBeInTheDocument();
     expect(screen.getByText("container")).toBeInTheDocument();
+  });
+
+  it("renders task definitions and executions", () => {
+    render(() => (
+      <ComponentDetails
+        component={graphNode(componentWithTasks())}
+        taskExecutions={[
+          {
+            id: "exec-1",
+            taskId: "api-gateway.http.request",
+            componentId: "api-gateway",
+            startedAt: 1760000000000,
+            outcome: "success",
+            parameters: {
+              method: "GET",
+            },
+            events: [
+              {
+                timestamp: 1760000000000,
+                eventType: "started",
+              },
+              {
+                timestamp: 1760000000001,
+                eventType: "message",
+                message: "Routing request to component catalog.",
+              },
+            ],
+            result: {
+              "http.status": "200",
+            },
+          },
+        ]}
+      />
+    ));
+
+    expect(screen.getByRole("heading", { name: "Tasks" })).toBeInTheDocument();
+    expect(screen.getAllByText("HTTP request")).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "Executions" })).toBeInTheDocument();
+    expect(screen.getByText("success")).toBeInTheDocument();
+    expect(screen.getByText("method")).toBeInTheDocument();
+    expect(screen.getByText("GET")).toBeInTheDocument();
+    expect(screen.getByText("Routing request to component catalog.")).toBeInTheDocument();
+    expect(screen.getByText("http.status")).toBeInTheDocument();
+    expect(screen.getByText("200")).toBeInTheDocument();
   });
 });
 

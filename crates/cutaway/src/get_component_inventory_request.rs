@@ -11,11 +11,19 @@ pub struct GetComponentInventoryRequest {
     #[serde(default = "default_include_metrics")]
     pub include_metrics: bool,
 
+    /// Whether task definitions should be included.
+    #[serde(default = "default_include_tasks")]
+    pub include_tasks: bool,
+
     /// Whether non-secret configuration summaries should be included.
     #[serde(default)]
     pub include_configuration: bool,
 }
 
 fn default_include_metrics() -> bool {
+    true
+}
+
+fn default_include_tasks() -> bool {
     true
 }

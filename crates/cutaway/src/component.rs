@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::component_id::ComponentId;
 use crate::component_layout_hints::ComponentLayoutHints;
 use crate::metric_definition::MetricDefinition;
+use crate::task_definition::TaskDefinition;
 
 /// Component entry returned in the inventory graph.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -34,6 +35,10 @@ pub struct Component {
     /// Metric definitions, when requested and available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<Vec<MetricDefinition>>,
+
+    /// Task definitions, when requested and available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<TaskDefinition>>,
 
     /// Non-secret configuration summary, when requested and available.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -3,6 +3,7 @@ use crate::api_request::ApiRequest;
 use crate::api_response::ApiResponse;
 use crate::get_component_inventory_request::GetComponentInventoryRequest;
 use crate::get_metric_values_request::GetMetricValuesRequest;
+use crate::get_task_executions_request::GetTaskExecutionsRequest;
 use crate::http_request::HttpRequest;
 use crate::http_result::HttpResult;
 use crate::registry::CutawayRegistry;
@@ -49,10 +50,9 @@ impl Handler {
         };
 
         match api_request {
-            ApiRequest::GetComponentInventory(request) => {
-                self.handle_get_component_inventory(request)
-            }
-            ApiRequest::GetMetricValues(request) => self.handle_get_metric_values(request),
+            ApiRequest::ComponentInventory(request) => self.handle_get_component_inventory(request),
+            ApiRequest::MetricValues(request) => self.handle_get_metric_values(request),
+            ApiRequest::TaskExecutions(request) => self.handle_get_task_executions(request),
         }
     }
 
@@ -60,6 +60,7 @@ impl Handler {
         let inventory = self.registry.component_inventory(
             request.environment.unwrap_or_else(|| "local".to_string()),
             request.include_metrics,
+            request.include_tasks,
             request.include_configuration,
         );
 
@@ -70,6 +71,17 @@ impl Handler {
         let snapshot = self
             .registry
             .metric_snapshot(&request.component_ids, &request.metric_ids);
+
+        self.serialize_response(ApiResponse::success(snapshot))
+    }
+
+    fn handle_get_task_executions(&self, request: GetTaskExecutionsRequest) -> HttpResult {
+        let snapshot = self.registry.task_execution_snapshot(
+            &request.component_ids,
+            &request.task_ids,
+            request.outcome,
+            request.limit,
+        );
 
         self.serialize_response(ApiResponse::success(snapshot))
     }
@@ -131,6 +143,10 @@ mod tests {
             "api-gateway.latency"
         );
         assert_eq!(
+            body["data"]["components"][0]["tasks"][0]["id"],
+            "api-gateway.http.request"
+        );
+        assert_eq!(
             body["data"]["dependencies"][0],
             json!({
                 "from": "api-gateway",
@@ -154,6 +170,31 @@ mod tests {
         assert_eq!(body["data"]["values"][0]["componentId"], "api-gateway");
         assert_eq!(body["data"]["values"][0]["value"], 18.0);
         assert!(body["data"]["values"][0]["updatedAt"].as_u64().is_some());
+    }
+
+    #[test]
+    fn returns_task_executions() {
+        let handler = Handler::with_registry(sample_registry());
+
+        let result = handler.handle(HttpRequest {
+            method: "POST",
+            body: r#"{"type":"getTaskExecutions","componentIds":["api-gateway"]}"#,
+        });
+
+        let body: serde_json::Value = serde_json::from_str(&result.body).unwrap();
+
+        assert_eq!(body["error"], serde_json::Value::Null);
+        assert_eq!(body["data"]["executions"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            body["data"]["executions"][0]["taskId"],
+            "api-gateway.http.request"
+        );
+        assert_eq!(body["data"]["executions"][0]["outcome"], "success");
+        assert_eq!(body["data"]["executions"][0]["parameters"]["method"], "GET");
+        assert_eq!(
+            body["data"]["executions"][0]["result"]["http.status"],
+            "200"
+        );
     }
 
     #[test]
@@ -230,7 +271,7 @@ mod tests {
     fn sample_registry() -> CutawayRegistry {
         let registry = CutawayRegistry::default();
 
-        let api_latency = registry.register_component(|component| {
+        let (api_latency, http_request) = registry.register_component(|component| {
             component.set_id("api-gateway");
             component.set_name("API Gateway");
             component.set_status("healthy");
@@ -245,10 +286,15 @@ mod tests {
                 metric.set_description("Representative request latency.");
                 metric.set_unit("ms");
             });
+            let http_request = component.register_task(|task| {
+                task.set_id("api-gateway.http.request");
+                task.set_label("HTTP request");
+                task.set_description("Handles one inbound HTTP request.");
+            });
             component.set_configuration("runtime", "container");
             component.set_configuration("region", "eu-central-1");
 
-            latency
+            (latency, http_request)
         });
 
         let catalog_latency = registry.register_component(|component| {
@@ -281,6 +327,13 @@ mod tests {
         metrics.set(&api_latency, 18.0);
         metrics.set(&catalog_latency, 41.0);
         drop(metrics);
+
+        let mut execution = http_request.begin_execution();
+        execution.set_parameter("method", "GET");
+        execution.set_parameter("path", "/catalog");
+        execution.message("Routing request to component catalog.");
+        execution.set_result("http.status", "200");
+        execution.finish_success();
 
         registry
     }
