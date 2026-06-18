@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use parking_lot::Mutex;
 use tiny_http::{Header, Request, Response, Server};
 
+use crate::api::{Handler, HttpRequest, HttpResult};
+use crate::metric::MetricHandle;
 use crate::registry::CutawayRegistry;
-use crate::{Handler, HttpRequest, HttpResult, MetricHandle};
 
 /// Simple HTTP server backed by a Cutaway handler.
 pub struct CutawayServer {

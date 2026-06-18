@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::component_id::ComponentId;
+use crate::component::ComponentId;
 
 /// Directed dependency edge between two components.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

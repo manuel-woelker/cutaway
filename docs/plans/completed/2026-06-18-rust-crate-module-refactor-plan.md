@@ -34,7 +34,7 @@ crates/cutaway/src/
     http_result.rs
   component/
     mod.rs
-    component.rs
+    component_model.rs
     component_dependency.rs
     component_id.rs
     component_inventory.rs
@@ -131,18 +131,18 @@ If behavior changes are discovered as necessary, document them in this plan befo
 
 # What checklist should guide the refactor?
 
-- [ ] Create `component` module directory and move component model files.
-- [ ] Create `metric` module directory and move metric model/store files.
-- [ ] Create `task` module directory and move task model/store files.
-- [ ] Create `api` module directory and move HTTP/API request/response/handler files.
-- [ ] Create `runtime` module directory and move initialization/server files.
-- [ ] Update `lib.rs` module declarations and public re-exports.
-- [ ] Update internal imports to use logical module boundaries.
-- [ ] Keep `registry.rs` compiling as the cross-domain coordination layer.
-- [ ] Run `cargo fmt --all --check`.
-- [ ] Run `cargo test --workspace --all-targets --all-features`.
-- [ ] Run `nao check`.
-- [ ] Move this plan to `docs/plans/completed` after verification passes.
+- [x] Create `component` module directory and move component model files.
+- [x] Create `metric` module directory and move metric model/store files.
+- [x] Create `task` module directory and move task model/store files.
+- [x] Create `api` module directory and move HTTP/API request/response/handler files.
+- [x] Create `runtime` module directory and move initialization/server files.
+- [x] Update `lib.rs` module declarations and public re-exports.
+- [x] Update internal imports to use logical module boundaries.
+- [x] Keep `registry.rs` compiling as the cross-domain coordination layer.
+- [x] Run `cargo fmt --all --check`.
+- [x] Run `cargo test --workspace --all-targets --all-features`.
+- [x] Run `nao check`.
+- [x] Move this plan to `docs/plans/completed` after verification passes.
 
 # What risks should we watch?
 

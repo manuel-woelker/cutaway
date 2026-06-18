@@ -1,7 +1,9 @@
 use crate::registry::{ComponentDescription, CutawayRegistry, DependencyDescription};
 
 #[cfg(feature = "server")]
-use crate::{CutawayServer, CutawayServerError, CutawayServerRequestMetrics, Handler};
+use crate::api::Handler;
+#[cfg(feature = "server")]
+use crate::runtime::server::{CutawayServer, CutawayServerError, CutawayServerRequestMetrics};
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex as StdMutex};
@@ -293,7 +295,7 @@ impl CutawayHttpServer {
         self.address
     }
 
-    fn set_request_count_metric(&self, handle: crate::MetricHandle) {
+    fn set_request_count_metric(&self, handle: crate::metric::MetricHandle) {
         self.request_metrics.set_handle(handle);
     }
 

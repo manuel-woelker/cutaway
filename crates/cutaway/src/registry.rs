@@ -3,22 +3,17 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 
-use crate::TaskExecutionSnapshotList;
-use crate::component::Component;
-use crate::component_dependency::ComponentDependency;
-use crate::component_id::ComponentId;
-use crate::component_inventory::ComponentInventory;
-use crate::component_layout_hints::ComponentLayoutHints;
-use crate::metric_definition::MetricDefinition;
-use crate::metric_handle::MetricHandle;
-use crate::metric_id::MetricId;
-use crate::metric_snapshot::MetricSnapshot;
-use crate::metric_value_store::{MetricValueRef, MetricValueStore, MetricsUpdate};
-use crate::task_definition::TaskDefinition;
-use crate::task_execution::TaskExecutionOutcome;
-use crate::task_execution_store::TaskExecutionStore;
-use crate::task_handle::TaskHandle;
-use crate::task_id::TaskId;
+use crate::component::{
+    Component, ComponentDependency, ComponentId, ComponentInventory, ComponentLayoutHints,
+};
+use crate::metric::{
+    MetricDefinition, MetricHandle, MetricId, MetricSnapshot, MetricValueRef, MetricValueStore,
+    MetricsUpdate,
+};
+use crate::task::{
+    TaskDefinition, TaskExecutionOutcome, TaskExecutionSnapshotList, TaskExecutionStore,
+    TaskHandle, TaskId,
+};
 
 /// Shared registry for components discovered or declared by an embedding application.
 #[derive(Clone, Default)]

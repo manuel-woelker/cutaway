@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::api_error::ApiError;
+use crate::api::ApiError;
 
 /// Standard response envelope for every Cutaway API response.
 #[derive(Debug, Clone, PartialEq, Serialize)]

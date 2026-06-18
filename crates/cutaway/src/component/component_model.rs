@@ -2,10 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::component_id::ComponentId;
-use crate::component_layout_hints::ComponentLayoutHints;
-use crate::metric_definition::MetricDefinition;
-use crate::task_definition::TaskDefinition;
+use crate::component::{ComponentId, ComponentLayoutHints};
+use crate::metric::MetricDefinition;
+use crate::task::TaskDefinition;
 
 /// Component entry returned in the inventory graph.
 #[derive(Debug, Clone, PartialEq, Serialize)]

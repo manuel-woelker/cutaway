@@ -1,14 +1,10 @@
-use crate::api_error::ApiError;
-use crate::api_request::ApiRequest;
-use crate::api_response::ApiResponse;
-use crate::get_component_inventory_request::GetComponentInventoryRequest;
-use crate::get_metric_values_request::GetMetricValuesRequest;
-use crate::get_task_executions_request::GetTaskExecutionsRequest;
-use crate::http_request::HttpRequest;
-use crate::http_result::HttpResult;
+use crate::api::{
+    ApiError, ApiRequest, ApiResponse, GetComponentInventoryRequest, GetMetricValuesRequest,
+    GetTaskExecutionsRequest, HttpRequest, HttpResult,
+};
 use crate::registry::CutawayRegistry;
 
-const INDEX_HTML: &str = include_str!("../ui/dist/index.html");
+const INDEX_HTML: &str = include_str!("../../ui/dist/index.html");
 
 /// Handles Cutaway HTTP requests.
 #[derive(Clone, Default)]

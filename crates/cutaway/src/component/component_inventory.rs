@@ -1,7 +1,6 @@
 use serde::Serialize;
 
-use crate::component::Component;
-use crate::component_dependency::ComponentDependency;
+use crate::component::{Component, ComponentDependency};
 
 /// Graph-ready component inventory snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize)]

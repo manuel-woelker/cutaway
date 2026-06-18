@@ -1,8 +1,6 @@
 use serde::Deserialize;
 
-use crate::get_component_inventory_request::GetComponentInventoryRequest;
-use crate::get_metric_values_request::GetMetricValuesRequest;
-use crate::get_task_executions_request::GetTaskExecutionsRequest;
+use crate::api::{GetComponentInventoryRequest, GetMetricValuesRequest, GetTaskExecutionsRequest};
 
 /// JSON API request accepted by the Cutaway handler.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

@@ -1,4 +1,4 @@
-use crate::task_execution_store::{TaskExecution, TaskExecutionStore};
+use crate::task::{TaskExecution, TaskExecutionStore};
 use crate::{ComponentId, TaskId};
 
 /// Cloneable handle for beginning executions of a registered task.
