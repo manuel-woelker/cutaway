@@ -18,6 +18,8 @@ pub use runtime::{Cutaway, CutawayBuilder, CutawayInitError, init};
 #[cfg(feature = "server")]
 pub use runtime::{CutawayServer, CutawayServerError, CutawayServerRequestMetrics};
 pub use task::{
-    TaskDefinition, TaskExecutionEvent, TaskExecutionEventType, TaskExecutionId,
-    TaskExecutionOutcome, TaskExecutionSnapshot, TaskExecutionSnapshotList, TaskHandle, TaskId,
+    InMemoryTaskExecutionPersistence, RedbTaskExecutionPersistence, TaskDefinition,
+    TaskExecutionEvent, TaskExecutionEventType, TaskExecutionId, TaskExecutionOutcome,
+    TaskExecutionPersistence, TaskExecutionSnapshot, TaskExecutionSnapshotList, TaskHandle, TaskId,
+    TaskPersistenceConfig, TaskPersistenceDurability, TaskPersistenceError, TaskPersistenceEvent,
 };

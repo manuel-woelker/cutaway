@@ -217,25 +217,25 @@ Implement in this order:
 
 # What checklist should guide the implementation?
 
-- [ ] Add `TaskPersistenceEvent` with serde support and stable JSON field names.
-- [ ] Add tests that replay events into the current task snapshot model.
-- [ ] Add `TaskExecutionPersistence` and `TaskPersistenceError`.
-- [ ] Implement and test `InMemoryTaskExecutionPersistence`.
-- [ ] Refactor `TaskExecutionStore` so mutations emit and apply events through one path.
-- [ ] Add a bounded channel sink for persistence events.
-- [ ] Add a background worker that drains events continuously.
-- [ ] Track dropped task persistence events when `try_send` fails.
-- [ ] Implement `redb` disk persistence sharded by event day.
-- [ ] Commit the disk writer after each event or configured batch.
-- [ ] Add strict load behavior for missing tables, incompatible schema versions, and invalid event payloads.
-- [ ] Add tests for shard selection, append behavior, replay, invalid payloads, and shutdown commit.
-- [ ] Add `CutawayBuilder` task persistence configuration.
-- [ ] Keep existing task API methods unchanged for user code.
-- [ ] Document the durability tradeoff between prompt commits and batched commits.
-- [ ] Run `cargo fmt --all --check`.
-- [ ] Run `cargo test --workspace --all-targets --all-features`.
-- [ ] Run `nao check`.
-- [ ] Move this plan to `docs/plans/completed` after verification passes.
+- [x] Add `TaskPersistenceEvent` with serde support and stable JSON field names.
+- [x] Add tests that replay events into the current task snapshot model.
+- [x] Add `TaskExecutionPersistence` and `TaskPersistenceError`.
+- [x] Implement and test `InMemoryTaskExecutionPersistence`.
+- [x] Refactor `TaskExecutionStore` so mutations emit and apply events through one path.
+- [x] Add a bounded channel sink for persistence events.
+- [x] Add a background worker that drains events continuously.
+- [x] Track dropped task persistence events when `try_send` fails.
+- [x] Implement `redb` disk persistence sharded by event day.
+- [x] Commit the disk writer after each event or configured batch.
+- [x] Add strict load behavior for missing tables, incompatible schema versions, and invalid event payloads.
+- [x] Add tests for shard selection, append behavior, replay, invalid payloads, and shutdown commit.
+- [x] Add `CutawayBuilder` task persistence configuration.
+- [x] Keep existing task API methods unchanged for user code.
+- [x] Document the durability tradeoff between prompt commits and batched commits.
+- [x] Run `cargo fmt --all --check`.
+- [x] Run `cargo test --workspace --all-targets --all-features`.
+- [x] Run `nao check`.
+- [x] Move this plan to `docs/plans/completed` after verification passes.
 
 # What risks should we watch?
 

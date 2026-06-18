@@ -19,7 +19,7 @@ pub enum TaskExecutionOutcome {
 }
 
 /// Event type recorded during a task execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TaskExecutionEventType {
     /// The task execution began.

@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use parking_lot::RwLock;
 
+use crate::task::{TaskPersistenceError, TaskPersistenceEvent, TaskPersistenceSink};
 use crate::{
     ComponentId, TaskExecutionEvent, TaskExecutionEventType, TaskExecutionId, TaskExecutionOutcome,
     TaskExecutionSnapshot, TaskExecutionSnapshotList, TaskId,
@@ -13,6 +14,7 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct TaskExecutionStore {
     inner: Arc<RwLock<Vec<TaskExecutionRecord>>>,
+    persistence: TaskPersistenceSink,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -30,10 +32,25 @@ impl Default for TaskExecutionStore {
 
 impl TaskExecutionStore {
     fn new(now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        Self::with_sink(now, TaskPersistenceSink::in_memory()).expect("in-memory load cannot fail")
+    }
+
+    pub(crate) fn with_persistence(
+        persistence: TaskPersistenceSink,
+    ) -> Result<Self, TaskPersistenceError> {
+        Self::with_sink(system_time_epoch_millis, persistence)
+    }
+
+    fn with_sink(
+        now: impl Fn() -> u64 + Send + Sync + 'static,
+        persistence: TaskPersistenceSink,
+    ) -> Result<Self, TaskPersistenceError> {
         Self {
             inner: Arc::new(RwLock::new(Vec::new())),
+            persistence,
             now: Arc::new(now),
         }
+        .load_persisted_events()
     }
 
     #[cfg(test)]
@@ -41,32 +58,29 @@ impl TaskExecutionStore {
         Self::new(now)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_clock_and_persistence(
+        now: impl Fn() -> u64 + Send + Sync + 'static,
+        persistence: TaskPersistenceSink,
+    ) -> Result<Self, TaskPersistenceError> {
+        Self::with_sink(now, persistence)
+    }
+
     pub(crate) fn begin(&self, task_id: TaskId, component_id: ComponentId) -> TaskExecution {
         let timestamp = (self.now)();
-        let mut executions = self.inner.write();
-        let index = executions.len();
         let id = TaskExecutionId::generate();
-
-        executions.push(TaskExecutionRecord {
+        let event = TaskPersistenceEvent::ExecutionStarted {
             id: id.clone(),
-            task_id: task_id.clone(),
-            component_id: component_id.clone(),
-            started_at: timestamp,
-            finished_at: None,
-            parameters: BTreeMap::new(),
-            events: vec![TaskExecutionEvent {
-                timestamp,
-                event_type: TaskExecutionEventType::Started,
-                message: None,
-                fields: BTreeMap::new(),
-            }],
-            outcome: None,
-            result: BTreeMap::new(),
-        });
+            task_id,
+            component_id,
+            timestamp,
+        };
+        let index = self.apply_and_record(event);
 
         TaskExecution {
             store: self.clone(),
             index,
+            id,
             finished: false,
         }
     }
@@ -105,13 +119,49 @@ impl TaskExecutionStore {
         }
     }
 
-    fn update(&self, index: usize, f: impl FnOnce(&mut TaskExecutionRecord, u64)) {
-        let timestamp = (self.now)();
-        let mut executions = self.inner.write();
+    fn load_persisted_events(self) -> Result<Self, TaskPersistenceError> {
+        let events = self.persistence.load()?;
+        {
+            let mut executions = self.inner.write();
 
-        if let Some(execution) = executions.get_mut(index) {
-            f(execution, timestamp);
+            for event in events {
+                apply_task_event(&mut executions, event);
+            }
         }
+
+        Ok(self)
+    }
+
+    fn apply_and_record(&self, event: TaskPersistenceEvent) -> usize {
+        let index = {
+            let mut executions = self.inner.write();
+            apply_task_event(&mut executions, event.clone())
+        };
+
+        self.persistence.record(event);
+
+        index
+    }
+
+    fn execution_id(&self, index: usize) -> Option<TaskExecutionId> {
+        self.inner.read().get(index).map(|record| record.id.clone())
+    }
+
+    fn execution_has_outcome(&self, index: usize) -> bool {
+        self.inner
+            .read()
+            .get(index)
+            .and_then(|record| record.outcome)
+            .is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shutdown_persistence(&self) -> Result<(), TaskPersistenceError> {
+        self.persistence.shutdown()
+    }
+
+    pub(crate) fn dropped_persistence_events(&self) -> u64 {
+        self.persistence.dropped_events()
     }
 }
 
@@ -120,6 +170,7 @@ impl TaskExecutionStore {
 pub struct TaskExecution {
     store: TaskExecutionStore,
     index: usize,
+    id: TaskExecutionId,
     finished: bool,
 }
 
@@ -128,48 +179,56 @@ impl TaskExecution {
     pub fn set_parameter(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();
         let value = value.into();
+        let timestamp = (self.store.now)();
 
-        self.store.update(self.index, |execution, _timestamp| {
-            execution.parameters.insert(key, value);
-        });
+        self.store
+            .apply_and_record(TaskPersistenceEvent::ParameterSet {
+                execution_id: self.id.clone(),
+                timestamp,
+                key,
+                value,
+            });
     }
 
     /// Adds an informational message event.
     pub fn message(&mut self, message: impl Into<String>) {
         let message = message.into();
+        let timestamp = (self.store.now)();
 
-        self.store.update(self.index, |execution, timestamp| {
-            execution.events.push(TaskExecutionEvent {
+        self.store
+            .apply_and_record(TaskPersistenceEvent::MessageAdded {
+                execution_id: self.id.clone(),
                 timestamp,
-                event_type: TaskExecutionEventType::Message,
-                message: Some(message),
-                fields: BTreeMap::new(),
+                message,
             });
-        });
     }
 
     /// Adds a progress event with non-secret fields.
     pub fn progress(&mut self, fields: impl IntoIterator<Item = (String, String)>) {
         let fields = fields.into_iter().collect();
+        let timestamp = (self.store.now)();
 
-        self.store.update(self.index, |execution, timestamp| {
-            execution.events.push(TaskExecutionEvent {
+        self.store
+            .apply_and_record(TaskPersistenceEvent::ProgressAdded {
+                execution_id: self.id.clone(),
                 timestamp,
-                event_type: TaskExecutionEventType::Progress,
-                message: None,
                 fields,
             });
-        });
     }
 
     /// Adds or updates a compact non-secret result field.
     pub fn set_result(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();
         let value = value.into();
+        let timestamp = (self.store.now)();
 
-        self.store.update(self.index, |execution, _timestamp| {
-            execution.result.insert(key, value);
-        });
+        self.store
+            .apply_and_record(TaskPersistenceEvent::ResultSet {
+                execution_id: self.id.clone(),
+                timestamp,
+                key,
+                value,
+            });
     }
 
     /// Marks the execution as successful.
@@ -192,7 +251,114 @@ impl TaskExecution {
             return;
         }
 
-        self.store.update(self.index, |execution, timestamp| {
+        if self.store.execution_has_outcome(self.index) {
+            self.finished = true;
+            return;
+        }
+
+        let Some(execution_id) = self.store.execution_id(self.index) else {
+            self.finished = true;
+            return;
+        };
+        let timestamp = (self.store.now)();
+
+        self.store
+            .apply_and_record(TaskPersistenceEvent::ExecutionFinished {
+                execution_id,
+                timestamp,
+                outcome,
+            });
+        self.finished = true;
+    }
+}
+
+impl Drop for TaskExecution {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.finish_cancelled();
+        }
+    }
+}
+
+fn apply_task_event(
+    executions: &mut Vec<TaskExecutionRecord>,
+    event: TaskPersistenceEvent,
+) -> usize {
+    match event {
+        TaskPersistenceEvent::ExecutionStarted {
+            id,
+            task_id,
+            component_id,
+            timestamp,
+        } => {
+            if let Some(index) = find_execution_index(executions, &id) {
+                return index;
+            }
+
+            let index = executions.len();
+            executions.push(TaskExecutionRecord {
+                id,
+                task_id,
+                component_id,
+                started_at: timestamp,
+                finished_at: None,
+                parameters: BTreeMap::new(),
+                events: vec![TaskExecutionEvent {
+                    timestamp,
+                    event_type: TaskExecutionEventType::Started,
+                    message: None,
+                    fields: BTreeMap::new(),
+                }],
+                outcome: None,
+                result: BTreeMap::new(),
+            });
+            index
+        }
+        TaskPersistenceEvent::ParameterSet {
+            execution_id,
+            key,
+            value,
+            ..
+        } => update_execution(executions, &execution_id, |execution| {
+            execution.parameters.insert(key, value);
+        }),
+        TaskPersistenceEvent::MessageAdded {
+            execution_id,
+            timestamp,
+            message,
+        } => update_execution(executions, &execution_id, |execution| {
+            execution.events.push(TaskExecutionEvent {
+                timestamp,
+                event_type: TaskExecutionEventType::Message,
+                message: Some(message),
+                fields: BTreeMap::new(),
+            });
+        }),
+        TaskPersistenceEvent::ProgressAdded {
+            execution_id,
+            timestamp,
+            fields,
+        } => update_execution(executions, &execution_id, |execution| {
+            execution.events.push(TaskExecutionEvent {
+                timestamp,
+                event_type: TaskExecutionEventType::Progress,
+                message: None,
+                fields,
+            });
+        }),
+        TaskPersistenceEvent::ResultSet {
+            execution_id,
+            key,
+            value,
+            ..
+        } => update_execution(executions, &execution_id, |execution| {
+            execution.result.insert(key, value);
+        }),
+        TaskPersistenceEvent::ExecutionFinished {
+            execution_id,
+            timestamp,
+            outcome,
+        } => update_execution(executions, &execution_id, |execution| {
             if execution.outcome.is_some() {
                 return;
             }
@@ -205,17 +371,30 @@ impl TaskExecution {
                 message: None,
                 fields: BTreeMap::new(),
             });
-        });
-        self.finished = true;
+        }),
     }
 }
 
-impl Drop for TaskExecution {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.finish_cancelled();
-        }
-    }
+fn update_execution(
+    executions: &mut [TaskExecutionRecord],
+    execution_id: &TaskExecutionId,
+    f: impl FnOnce(&mut TaskExecutionRecord),
+) -> usize {
+    let Some(index) = find_execution_index(executions, execution_id) else {
+        return executions.len();
+    };
+
+    f(&mut executions[index]);
+    index
+}
+
+fn find_execution_index(
+    executions: &[TaskExecutionRecord],
+    execution_id: &TaskExecutionId,
+) -> Option<usize> {
+    executions
+        .iter()
+        .position(|execution| &execution.id == execution_id)
 }
 
 #[derive(Clone, Debug)]
@@ -260,6 +439,11 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    use super::super::task_persistence::{
+        InMemoryTaskExecutionPersistence, RedbTaskExecutionPersistence, TaskExecutionPersistence,
+        TaskPersistenceDurability, TaskPersistenceSink,
+    };
+    use super::super::task_persistence_event::TaskPersistenceEvent;
     use super::TaskExecutionStore;
     use crate::{TaskExecutionOutcome, TaskId};
 
@@ -308,5 +492,125 @@ mod tests {
             snapshot.executions[0].outcome,
             Some(TaskExecutionOutcome::Cancelled)
         );
+    }
+
+    #[test]
+    fn replays_persisted_task_execution_events() {
+        let persistence = Arc::new(InMemoryTaskExecutionPersistence::default());
+        persistence
+            .record(TaskPersistenceEvent::ExecutionStarted {
+                id: "execution-1".into(),
+                task_id: "http.request".into(),
+                component_id: "api-gateway".into(),
+                timestamp: 1_000,
+            })
+            .unwrap();
+        persistence
+            .record(TaskPersistenceEvent::ParameterSet {
+                execution_id: "execution-1".into(),
+                timestamp: 1_001,
+                key: "method".to_string(),
+                value: "GET".to_string(),
+            })
+            .unwrap();
+        persistence
+            .record(TaskPersistenceEvent::ExecutionFinished {
+                execution_id: "execution-1".into(),
+                timestamp: 1_002,
+                outcome: TaskExecutionOutcome::Success,
+            })
+            .unwrap();
+        let store = TaskExecutionStore::with_clock_and_persistence(
+            || 2_000,
+            TaskPersistenceSink::start(persistence, 16),
+        )
+        .unwrap();
+
+        let snapshot = store.snapshot(&[], &[], None, None);
+
+        assert_eq!(snapshot.executions.len(), 1);
+        assert_eq!(snapshot.executions[0].id, "execution-1");
+        assert_eq!(snapshot.executions[0].task_id, "http.request");
+        assert_eq!(
+            snapshot.executions[0].parameters.get("method"),
+            Some(&"GET".to_string())
+        );
+        assert_eq!(
+            snapshot.executions[0].outcome,
+            Some(TaskExecutionOutcome::Success)
+        );
+    }
+
+    #[test]
+    fn shutdown_drains_persisted_events_to_redb() {
+        let directory = test_directory("store-redb-shutdown");
+        let persistence = Arc::new(
+            RedbTaskExecutionPersistence::new(
+                &directory,
+                TaskPersistenceDurability::CommitEveryEvent,
+            )
+            .unwrap(),
+        );
+        let store = TaskExecutionStore::with_clock_and_persistence(
+            || 1_718_668_800_000,
+            TaskPersistenceSink::start(persistence.clone(), 16),
+        )
+        .unwrap();
+
+        {
+            let mut execution = store.begin(TaskId::from("http.request"), "api-gateway".into());
+            execution.set_parameter("method", "GET");
+            execution.finish_success();
+        }
+        store.shutdown_persistence().unwrap();
+
+        assert_eq!(persistence.load().unwrap().len(), 3);
+        assert!(directory.join("2024-06-18.redb").exists());
+
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn counts_dropped_persistence_events() {
+        let store = TaskExecutionStore::with_clock_and_persistence(
+            || 1_000,
+            TaskPersistenceSink::start(Arc::new(SlowPersistence), 0),
+        )
+        .unwrap();
+
+        for index in 0..50 {
+            let mut execution =
+                store.begin(TaskId::from(format!("task-{index}")), "api-gateway".into());
+            execution.finish_success();
+        }
+
+        assert!(store.dropped_persistence_events() > 0);
+        store.shutdown_persistence().unwrap();
+    }
+
+    struct SlowPersistence;
+
+    impl TaskExecutionPersistence for SlowPersistence {
+        fn record(&self, _event: TaskPersistenceEvent) -> Result<(), crate::TaskPersistenceError> {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            Ok(())
+        }
+
+        fn load(&self) -> Result<Vec<TaskPersistenceEvent>, crate::TaskPersistenceError> {
+            Ok(Vec::new())
+        }
+
+        fn flush(&self) -> Result<(), crate::TaskPersistenceError> {
+            Ok(())
+        }
+    }
+
+    fn test_directory(name: &str) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "cutaway-{name}-{}",
+            crate::IdString::generate().as_str()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
     }
 }

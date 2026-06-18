@@ -12,7 +12,7 @@ use crate::metric::{
 };
 use crate::task::{
     TaskDefinition, TaskExecutionOutcome, TaskExecutionSnapshotList, TaskExecutionStore,
-    TaskHandle, TaskId,
+    TaskHandle, TaskId, TaskPersistenceError, TaskPersistenceSink,
 };
 
 /// Shared registry for components discovered or declared by an embedding application.
@@ -223,6 +223,16 @@ impl DependencyDescription {
 }
 
 impl CutawayRegistry {
+    pub(crate) fn with_task_persistence(
+        persistence: TaskPersistenceSink,
+    ) -> Result<Self, TaskPersistenceError> {
+        Ok(Self {
+            inner: Arc::default(),
+            metrics: MetricValueStore::default(),
+            task_executions: TaskExecutionStore::with_persistence(persistence)?,
+        })
+    }
+
     /// Registers a component description.
     pub fn register_component<R>(&self, f: impl FnOnce(&mut ComponentDescription) -> R) -> R {
         let mut component = ComponentDescription {
@@ -310,6 +320,10 @@ impl CutawayRegistry {
     ) -> TaskExecutionSnapshotList {
         self.task_executions
             .snapshot(component_ids, task_ids, outcome, limit)
+    }
+
+    pub(crate) fn dropped_task_persistence_events(&self) -> u64 {
+        self.task_executions.dropped_persistence_events()
     }
 }
 

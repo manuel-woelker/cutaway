@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use crate::registry::{ComponentDescription, CutawayRegistry, DependencyDescription};
+use crate::task::{TaskPersistenceConfig, TaskPersistenceError, TaskPersistenceSink};
 
 #[cfg(feature = "server")]
 use crate::api::Handler;
@@ -26,6 +29,7 @@ pub fn init() -> CutawayBuilder {
 /// Builder for Cutaway runtime initialization.
 pub struct CutawayBuilder {
     register_self: bool,
+    task_persistence: Option<TaskPersistenceConfig>,
     #[cfg(feature = "server")]
     http_port: Option<u16>,
 }
@@ -41,6 +45,7 @@ impl CutawayBuilder {
     pub fn new() -> Self {
         Self {
             register_self: false,
+            task_persistence: None,
             #[cfg(feature = "server")]
             http_port: None,
         }
@@ -59,9 +64,30 @@ impl CutawayBuilder {
         self
     }
 
+    /// Persists task execution events to daily redb shards under `directory`.
+    pub fn persist_tasks_to_disk(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.task_persistence = Some(TaskPersistenceConfig::disk(directory));
+        self
+    }
+
+    /// Configures task execution persistence.
+    pub fn with_task_persistence(mut self, config: TaskPersistenceConfig) -> Self {
+        self.task_persistence = Some(config);
+        self
+    }
+
     /// Starts the configured Cutaway runtime.
     pub fn start(self) -> Result<Cutaway, CutawayInitError> {
-        let registry = CutawayRegistry::default();
+        let registry = match self.task_persistence {
+            Some(config) => {
+                let (persistence, channel_capacity) = config.into_persistence()?;
+                CutawayRegistry::with_task_persistence(TaskPersistenceSink::start(
+                    persistence,
+                    channel_capacity,
+                ))?
+            }
+            None => CutawayRegistry::default(),
+        };
 
         #[cfg(feature = "server")]
         let http_server = self
@@ -205,6 +231,37 @@ impl Cutaway {
             dependency.set_label("tracks metrics");
         });
 
+        let dropped_task_persistence_events = self.register_component(|component| {
+            component.set_id("cutaway-tasks");
+            component.set_name("Cutaway Tasks");
+            component.set_status("healthy");
+            component.set_description("Tracks Cutaway's task execution pipeline.");
+            component.add_tag("cutaway");
+            component.add_tag("tasks");
+            component.set_level(1);
+            component.register_metric(|metric| {
+                metric.set_id("cutaway-tasks.persistence.events.dropped");
+                metric.set_label("Dropped task persistence events");
+                metric.set_description(
+                    "Task persistence events dropped because the update queue was full.",
+                );
+                metric.set_unit("events");
+            })
+        });
+        let registry = self.inner.registry.clone();
+        self.every(Duration::from_millis(100), move || {
+            let dropped_events = registry.dropped_task_persistence_events();
+            registry
+                .update_metrics()
+                .set(&dropped_task_persistence_events, dropped_events as f64);
+        });
+
+        self.register_dependency(|dependency| {
+            dependency.set_from("cutaway");
+            dependency.set_to("cutaway-tasks");
+            dependency.set_label("tracks tasks");
+        });
+
         #[cfg(feature = "server")]
         if let Some(address) = self.http_server_address() {
             let request_count = self.register_component(|component| {
@@ -310,6 +367,9 @@ impl CutawayHttpServer {
 /// Errors returned while initializing or waiting on the Cutaway runtime.
 #[derive(Debug)]
 pub enum CutawayInitError {
+    /// Task execution persistence failed during initialization.
+    TaskPersistence(TaskPersistenceError),
+
     /// The built-in HTTP server failed.
     #[cfg(feature = "server")]
     HttpServer(CutawayServerError),
@@ -322,6 +382,7 @@ pub enum CutawayInitError {
 impl std::fmt::Display for CutawayInitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::TaskPersistence(error) => write!(f, "task persistence failed: {error}"),
             #[cfg(feature = "server")]
             Self::HttpServer(error) => write!(f, "HTTP server failed: {error}"),
             #[cfg(feature = "server")]
@@ -333,6 +394,12 @@ impl std::fmt::Display for CutawayInitError {
 }
 
 impl std::error::Error for CutawayInitError {}
+
+impl From<TaskPersistenceError> for CutawayInitError {
+    fn from(value: TaskPersistenceError) -> Self {
+        Self::TaskPersistence(value)
+    }
+}
 
 #[cfg(feature = "server")]
 fn start_http_server(
@@ -435,6 +502,7 @@ mod tests {
         assert!(component_ids.contains(&"cutaway"));
         assert!(component_ids.contains(&"cutaway-registry"));
         assert!(component_ids.contains(&"cutaway-metrics"));
+        assert!(component_ids.contains(&"cutaway-tasks"));
         assert!(!component_ids.contains(&"cutaway-http-server"));
         assert_eq!(
             cutaway
@@ -456,6 +524,9 @@ mod tests {
         assert!(inventory.dependencies.iter().any(|dependency| {
             dependency.from == "cutaway" && dependency.to == "cutaway-metrics"
         }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.from == "cutaway" && dependency.to == "cutaway-tasks"
+        }));
         let metrics = inventory
             .components
             .iter()
@@ -469,6 +540,56 @@ mod tests {
                 .map(|metric| metric.id.as_str()),
             Some("cutaway-metrics.events.dropped")
         );
+        let tasks = inventory
+            .components
+            .iter()
+            .find(|component| component.id == "cutaway-tasks")
+            .expect("self inventory should include Cutaway tasks");
+        assert_eq!(
+            tasks
+                .metrics
+                .as_ref()
+                .and_then(|metrics| metrics.first())
+                .map(|metric| metric.id.as_str()),
+            Some("cutaway-tasks.persistence.events.dropped")
+        );
+    }
+
+    #[test]
+    fn persists_task_executions_to_disk_across_runtime_restarts() {
+        let directory = test_directory("runtime-task-persistence");
+
+        {
+            let runtime = init().persist_tasks_to_disk(&directory).start().unwrap();
+            let task = runtime.register_component(|component| {
+                component.set_id("api-gateway");
+                component.set_name("API Gateway");
+                component.register_task(|task| {
+                    task.set_id("api-gateway.http.request");
+                    task.set_label("HTTP request");
+                })
+            });
+
+            {
+                let mut execution = task.begin_execution();
+                execution.set_parameter("method", "GET");
+                execution.finish_success();
+            }
+        }
+
+        let runtime = init().persist_tasks_to_disk(&directory).start().unwrap();
+        let snapshot = runtime
+            .registry()
+            .task_execution_snapshot(&[], &[], None, None);
+
+        assert_eq!(snapshot.executions.len(), 1);
+        assert_eq!(snapshot.executions[0].task_id, "api-gateway.http.request");
+        assert_eq!(
+            snapshot.executions[0].outcome,
+            Some(crate::TaskExecutionOutcome::Success)
+        );
+
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
@@ -675,5 +796,14 @@ mod tests {
                 })
                 .and_then(|value| value["value"].as_f64())
         }
+    }
+
+    fn test_directory(name: &str) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "cutaway-{name}-{}",
+            crate::IdString::generate().as_str()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
     }
 }
